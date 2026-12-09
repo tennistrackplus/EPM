@@ -316,7 +316,7 @@
         const ax = (res.axes || []).find(a => Number(a.axis) === 1);
         return ((ax && ax.tuples) || []).slice().sort((a, b) => a.ordinal - b.ordinal)
             .map(t => (t.members || [])[0]).filter(Boolean)
-            .map(m => ({ mem_unam: m.uniqueName || m.unique_name || "", mem_cap: m.caption || "" }));
+            .map(m => ({ mem_unam: m.uniqueName || m.unique_name || "", mem_cap: m.caption || "", level: Number(m.level) || 0 }));
     }
 
     async function captionMap(connId, model, dim) {
@@ -564,6 +564,11 @@
 
         const connId = await ensureSession(a.model);
         const members = await listMembers(connId, a.model, dims[0]);
+        if (isHryDim(a.model, dims[0])) {
+            const lv = new Map();
+            (members || []).forEach(mb => lv.set(keyOf(mb.mem_unam), Number(mb.level) || 0));
+            memberLevels.set(dims[0], lv);
+        }
         const seen = new Set();
         const rows = [];
         (members || []).forEach(mb => {
@@ -575,6 +580,34 @@
         });
         if (!isHryDim(a.model, dims[0])) rows.sort((x, y) => cmpValues(x[0], y[0]));   // jerarquía: orden de SAP
         return bqJson(cols.map(c => c.name), rows);
+    }
+
+    // Nivel de cada nodo de las jerarquías de SAP leídas para el selector de miembros
+    const memberLevels = new Map();   // nombre MDX de la jerarquía -> (clave -> nivel)
+
+    /**
+     * Selector de miembros (filterModal.js): en una jerarquía de SAP los nodos
+     * llegan en una sola columna y en el orden de SAP; se les pone la
+     * profundidad de su nivel para que el selector los pinte como árbol.
+     */
+    function applyTreeDepth(dimName, items) {
+        try {
+            const a = activeModel();
+            if (!a || !Array.isArray(items)) return;
+            const dimField = findDim(a.model, dimName);
+            if (!dimField) return;
+            const lvByAttr = new Map();
+            (dimField.attributes || []).forEach(at => {
+                if (at.sap && at.sap.kind === "hry" && memberLevels.has(at.sap.hry)) lvByAttr.set(U(at.name), memberLevels.get(at.sap.hry));
+            });
+            if (!lvByAttr.size) return;
+            const hits = items.filter(it => it && !it.calc && lvByAttr.has(U(it.attribute)));
+            if (!hits.length) return;
+            const levels = hits.map(it => lvByAttr.get(U(it.attribute)).get(String(it.value)));
+            const known = levels.filter(l => l !== undefined);
+            const min = known.length ? Math.min(...known) : 0;
+            hits.forEach((it, i) => { if (levels[i] !== undefined) it.depth = levels[i] - min; });
+        } catch (e) { console.warn("[Draco SAP] No se pudo pintar el árbol del selector:", e); }
     }
 
     // Sangrías y árboles del último refresco de cada informe (ver execute)
@@ -905,5 +938,5 @@
         }
     }
 
-    window.DracoSapReport = { isActive, buildQuery, buildFixedQuery, buildHybridQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
+    window.DracoSapReport = { isActive, applyTreeDepth, buildQuery, buildFixedQuery, buildHybridQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
 })();
