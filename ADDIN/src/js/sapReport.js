@@ -99,13 +99,35 @@
             const attr = findAttr(dim, attrName);
             if (!attr) throw new Error(`SAP: el campo «${attrName}» no es un atributo de «${f.Dimension}».`);
             if (attrKind(attr) === "prop") throw new Error(`SAP: el atributo «${attr.alias || attr.name}» todavía no se puede usar en informes (solo clave y texto).`);
-            return { axis, dim: dim.sap.dim, kind: attrKind(attr), desc: f.Sort === "DESC" };
+            const out = { axis, dim: dim.sap.dim, kind: attrKind(attr), desc: f.Sort === "DESC" };
+            if (out.kind === "hlevel" || out.kind === "htext") {
+                const h = (dim.hierarchies || []).find(x => x.sap && x.sap.hry === attr.sap.hry);
+                if (!h) throw new Error(`SAP: no se encuentra la jerarquía de «${attr.alias || attr.name}».`);
+                out.hry = h.sap.hry;
+                out.levels = h.sap.levels;          // nombres únicos de los niveles 1..n
+                out.level = attr.sap.level;         // nivel (1..n) de este campo
+            }
+            return out;
         };
         const cols = (ReportState.Columns || []).map(f => axisField(f, "C"));
         const rows = (ReportState.Rows || []).map(f => axisField(f, "R"));
 
         const dims = [];
         [...cols, ...rows].forEach(a => { if (!dims.includes(a.dim)) dims.push(a.dim); });
+
+        // Características mostradas con jerarquía: hasta qué nivel se piden
+        const hier = {};
+        [...cols, ...rows].forEach(a => {
+            if (a.kind !== "hlevel" && a.kind !== "htext") return;
+            const h = hier[a.dim] || (hier[a.dim] = { hry: a.hry, levels: a.levels, maxLevel: 0 });
+            if (h.hry !== a.hry) throw new Error("SAP: no se pueden usar dos jerarquías de la misma característica en un informe.");
+            h.maxLevel = Math.max(h.maxLevel, a.level);
+        });
+        [...cols, ...rows].forEach(a => {
+            if (hier[a.dim] && a.kind !== "hlevel" && a.kind !== "htext") {
+                throw new Error("SAP: una característica no puede ir a la vez con jerarquía y como campo suelto en el mismo informe.");
+            }
+        });
 
         const measures = (ReportState.Measures || []).map(m => {
             const u = measureUnam(model, m.Name);
@@ -122,6 +144,7 @@
             if (!attr) throw new Error(`SAP: no se puede filtrar por «${f.AttributeName}» (jerarquías de Draco no disponibles en SAP).`);
             const kind = attrKind(attr);
             if (kind === "prop") throw new Error(`SAP: todavía no se puede filtrar por el atributo «${attr.alias || attr.name}».`);
+            if (kind === "hlevel" || kind === "htext") throw new Error(`SAP: todavía no se puede filtrar por nodos de jerarquía («${attr.alias || attr.name}»). Filtra por la característica.`);
             const parsed = (typeof parseStoredFilterValue === "function") ? parseStoredFilterValue(f.Value) : null;
             if (!parsed) return;
             const itemVal = (it) => (it && typeof it === "object") ? (it.value !== undefined ? it.value : it.display) : it;
@@ -140,7 +163,7 @@
             if (include.length || exclude.length) filters.push({ dim: dim.sap.dim, kind, include, exclude, label: f.AttributeName });
         });
 
-        return { cols, rows, dims, measures, filters };
+        return { cols, rows, dims, measures, filters, hier };
     }
 
     // -----------------------------------------------------------------
@@ -169,6 +192,19 @@
         const slicer = [];
 
         const setFor = (dim) => {
+            const h = plan.hier && plan.hier[dim];
+            if (h) {
+                if (plan.filters.some(f => f.dim === dim)) {
+                    throw new Error("SAP: todavía no se puede filtrar una característica que va con jerarquía en el informe.");
+                }
+                // Nodos de los niveles 1..maxLevel: cada nodo trae ya su valor agregado (subtotal)
+                const lv = [];
+                for (let i = 1; i <= h.maxLevel; i++) {
+                    const u = (h.levels && h.levels[i - 1]) || (dim + ".[LEVEL" + String(i).padStart(2, "0") + "]");
+                    lv.push(u + ".MEMBERS");
+                }
+                return lv.length === 1 ? lv[0] : "{" + lv.join(", ") + "}";
+            }
             let set = dim + ".[LEVEL01].MEMBERS";
             plan.filters.filter(f => f.dim === dim).forEach(f => {
                 const inc = filterKeys(f, f.include, captionMaps);
@@ -269,6 +305,26 @@
         return entry.variables;
     }
 
+    // Árbol de una jerarquía: NOMBRE_ÚNICO -> { unam, caption, parent, level }
+    async function hierarchyTree(connId, model, dim, h) {
+        const tree = new Map();
+        for (let i = 1; i <= h.maxLevel; i++) {
+            const lvl = (h.levels && h.levels[i - 1]) || (dim + ".[LEVEL" + String(i).padStart(2, "0") + "]");
+            const members = await S4.members(connId, model.sap.query, dim, 100000, h.hry, lvl);
+            (members || []).forEach(mb => {
+                const unam = String(mb.mem_unam || "");
+                if (!unam) return;
+                tree.set(U(unam), { unam, caption: String(mb.mem_cap || mb.mem_caption || ""), parent: String(mb.parent_unam || ""), level: i });
+            });
+        }
+        // Un padre que no está en los niveles pedidos (p. ej. el nodo «Todos») corta la rama
+        tree.forEach(n => { if (n.parent && !tree.has(U(n.parent))) n.parent = ""; });
+        if (![...tree.values()].some(n => n.parent) && h.maxLevel > 1) {
+            console.warn("[Draco SAP] La jerarquía " + h.hry + " no trae padres (PARENT_UNAM): los niveles superiores saldrán vacíos.");
+        }
+        return tree;
+    }
+
     // Texto (en mayúsculas) -> [claves] de una característica
     async function captionMap(connId, model, dim) {
         const members = await S4.members(connId, model.sap.query, dim, 50000);
@@ -298,6 +354,8 @@
     }
 
     function cmpValues(a, b) {
+        const an = a === null || a === undefined, bn = b === null || b === undefined;
+        if (an || bn) return an && bn ? 0 : (an ? -1 : 1);
         const na = Number(a), nb = Number(b);
         if (a !== "" && b !== "" && isFinite(na) && isFinite(nb)) return na - nb;
         return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: "base" });
@@ -324,7 +382,7 @@
         return records.map(r => rank.get(JSON.stringify(keyOfRec(r))));
     }
 
-    function toRecords(result, plan) {
+    function toRecords(result, plan, trees) {
         const axis = n => {
             const ax = (result.axes || []).find(a => Number(a.axis) === n);
             return ax ? (ax.tuples || []).slice().sort((a, b) => a.ordinal - b.ordinal) : [];
@@ -360,11 +418,32 @@
             console.log("[Draco SAP] primera tupla de filas:", JSON.stringify(rowTuples[0]));
         }
 
+        // Nivel f.level de la rama del miembro m (null si m está por encima)
+        const hierValue = (m, f, tree) => {
+            if (!m) return null;
+            const unam = m.uniqueName || m.unique_name || "";
+            const chain = [];   // del nivel 1 al del miembro
+            let node = tree && tree.get(U(unam));
+            if (node) {
+                let guard = 0;
+                while (node && guard++ < 50) { chain.unshift(node); node = node.parent ? tree.get(U(node.parent)) : null; }
+            } else {
+                // sin árbol: solo el propio miembro, en su nivel (LVL_NUMBER del eje)
+                const lvl = Number(m.level) || 1;
+                for (let i = 1; i < lvl; i++) chain.push(null);
+                chain.push({ unam, caption: m.caption || "" });
+            }
+            const n = chain[f.level - 1];
+            if (f.level > chain.length || !n) return null;
+            return f.kind === "htext" ? (n.caption || keyOf(n.unam)) : keyOf(n.unam);
+        };
+
         const records = [];
         rowTuples.forEach((t, ri) => {
             const members = t.members || [];
             const rec = axisFields.map(f => {
                 const m = memberFor(members, f.dim);
+                if (f.kind === "hlevel" || f.kind === "htext") return hierValue(m, f, trees && trees[f.dim]);
                 if (!m) return "";
                 const unam = m.uniqueName || m.unique_name || "";
                 const cap = m.caption || "";
@@ -400,8 +479,11 @@
         q.text = mdx;
         console.log("[Draco SAP] MDX ->\n" + mdx);
 
+        const trees = {};
+        for (const dim of Object.keys(q.plan.hier || {})) trees[dim] = await hierarchyTree(connId, model, dim, q.plan.hier[dim]);
+
         const result = await S4.runMdx(connId, mdx);
-        const records = toRecords(result, q.plan);
+        const records = toRecords(result, q.plan, trees);
 
         const nCols = q.plan.cols.length, nRows = q.plan.rows.length;
         const colIdx = q.plan.cols.map((_, i) => i);
@@ -452,12 +534,38 @@
             const hit = findAttrAnywhere(a.model, expr);
             if (!hit) throw new Error(`SAP: no se pueden leer los valores de «${expr}».`);
             if (attrKind(hit.attr) === "prop") throw new Error(`SAP: todavía no se pueden leer los valores del atributo «${hit.attr.alias || hit.attr.name}».`);
-            return { name, dim: hit.dim.sap.dim, kind: attrKind(hit.attr) };
+            return { name, dim: hit.dim.sap.dim, kind: attrKind(hit.attr), attr: hit.attr };
         });
         const dims = Array.from(new Set(cols.map(c => c.dim)));
         if (dims.length !== 1) throw new Error("SAP: solo se pueden listar valores de una característica a la vez.");
 
         const connId = await ensureSession(a.model);
+
+        // Niveles de una jerarquía: una fila por nodo del nivel más bajo pedido, con su rama
+        const hcols = cols.filter(c => c.kind === "hlevel" || c.kind === "htext");
+        if (hcols.length) {
+            if (hcols.length !== cols.length) throw new Error("SAP: no se pueden mezclar niveles de jerarquía con otros campos.");
+            const hry = hcols[0].attr.sap.hry;
+            const dimField = findDim(a.model, (dimFields(a.model).find(f => f.sap.dim === dims[0]) || {}).name);
+            const h = ((dimField && dimField.hierarchies) || []).find(x => x.sap && x.sap.hry === hry);
+            if (!h) throw new Error("SAP: no se encuentra la jerarquía.");
+            const maxLevel = Math.max(...hcols.map(c => c.attr.sap.level));
+            const tree = await hierarchyTree(connId, a.model, dims[0], { hry, levels: h.sap.levels, maxLevel });
+            const out = [];
+            tree.forEach(n => {
+                if (n.level !== maxLevel) return;
+                const chain = [];
+                let x = n, guard = 0;
+                while (x && guard++ < 50) { chain.unshift(x); x = x.parent ? tree.get(U(x.parent)) : null; }
+                out.push(hcols.map(c => {
+                    const nd = chain[c.attr.sap.level - 1];
+                    if (!nd) return null;
+                    return c.kind === "htext" ? (nd.caption || keyOf(nd.unam)) : keyOf(nd.unam);
+                }));
+            });
+            return bqJson(cols.map(c => c.name), out);
+        }
+
         const members = await S4.members(connId, a.model.sap.query, dims[0], 50000);
         const seen = new Set();
         const rows = [];
@@ -472,6 +580,22 @@
         return bqJson(cols.map(c => c.name), rows);
     }
 
+    /** «DIM|ATRIBUTO» que el taskpane no lista en un modelo de SAP (textos y niveles internos) */
+    function hiddenAttributes(modelName) {
+        try {
+            const sms = window.SemanticModelStore;
+            const name = modelName || (sms && sms.getActiveModelName && sms.getActiveModelName());
+            const model = name ? sms.getModel(name) : null;
+            if (!model || model.source !== "sap") return null;
+            const out = new Set();
+            dimFields(model).forEach(f => (f.attributes || []).forEach(a => {
+                const k = attrKind(a);
+                if (k === "text" || (a.sap && a.sap.internal)) out.add(U(f.name) + "|" + U(a.name));
+            }));
+            return out;
+        } catch (e) { return null; }
+    }
+
     /** Informes fijos / híbridos: aún no (se avisa claro en vez de lanzar SQL contra SAP) */
     function assertDynamicOnly(kind) {
         if (isActive()) {
@@ -479,5 +603,5 @@
         }
     }
 
-    window.DracoSapReport = { isActive, buildQuery, execute, maybeMemberQuery, assertDynamicOnly, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
+    window.DracoSapReport = { isActive, buildQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
 })();

@@ -156,8 +156,11 @@
         defaults(connectionId, query) {
             return this.call(connectionId, "defaults", { query });
         },
-        members(connectionId, query, dim, max) {
-            return this.call(connectionId, "members", { query, dim, max: max || 500 });
+        members(connectionId, query, dim, max, hry, lvl) {
+            const p = { query, dim, max: max || 500 };
+            if (hry) p.hry = hry;
+            if (lvl) p.lvl = lvl;
+            return this.call(connectionId, "members", p);
         },
         runMdx(connectionId, mdx) {
             const t0 = Date.now();
@@ -228,20 +231,45 @@
                     attributes.push({ name: ident(name + "_" + (s(p.prpty_cap) || pin)), alias: s(p.prpty_cap) || pin,
                         dataType: "STRING", isKey: false, enabled: false, sap: { kind: "prop", prop: pn } });
                 });
-                const sapHierarchies = hierarchies
-                    .filter(h => s(h.dim_unam) === dimUnam && s(h.hry_unam) && s(h.hry_unam) !== dimUnam)
-                    .map(h => ({
-                        name: s(h.hry_cap) || s(h.hry_nam),
-                        uniqueName: s(h.hry_unam),
-                        levels: levels.filter(l => s(l.hry_unam) === s(h.hry_unam))
-                            .sort((a, b) => Number(a.lvl_number) - Number(b.lvl_number))
-                            .map(l => s(l.lvl_cap) || s(l.lvl_nam))
-                    }));
+                // Jerarquías: las de la característica con más de un nivel (sin el
+                // nivel 00 «Todos»). Incluye la propia característica cuando la
+                // query la muestra con jerarquía (HRY_UNAM = DIM_UNAM).
+                const hryRaw = hierarchies.filter(h => s(h.dim_unam) === dimUnam && s(h.hry_unam));
+                if (!hryRaw.some(h => s(h.hry_unam) === dimUnam)) hryRaw.unshift({ dim_unam: dimUnam, hry_unam: dimUnam, hry_cap: "" });
+                const sapHierarchies = [];
+                const drHierarchies = [];
+                hryRaw.forEach(h => {
+                    const hu = s(h.hry_unam);
+                    const lv = levels.filter(l => s(l.hry_unam) === hu && Number(l.lvl_number) >= 1)
+                        .sort((a, b) => Number(a.lvl_number) - Number(b.lvl_number));
+                    if (lv.length < 2) return;                       // plana: no es jerarquía
+                    const hCap = (hu === dimUnam || !s(h.hry_cap) || s(h.hry_cap) === caption)
+                        ? "Jerarquía " + caption : s(h.hry_cap) || s(h.hry_nam);
+                    const hName = ident(hCap);
+                    const hIdx = drHierarchies.length + 1;
+                    const lvls = lv.map((l, i) => {
+                        const lc = s(l.lvl_cap) || s(l.lvl_nam) || ("Nivel " + (i + 1));
+                        const an = ident(name + "_H" + hIdx + "_N" + (i + 1));
+                        const tn = ident(an + "_TXT");
+                        const sapInfo = { hry: hu, lvl: s(l.lvl_unam), level: i + 1, hier: hName, internal: true };
+                        attributes.push({ name: an, alias: lc, dataType: "STRING", isKey: false, enabled: true,
+                            sap: Object.assign({ kind: "hlevel" }, sapInfo) });
+                        attributes.push({ name: tn, alias: lc + " (texto)", dataType: "STRING", isKey: false, enabled: true,
+                            sap: Object.assign({ kind: "htext" }, sapInfo) });
+                        return { attribute: an, textAttribute: tn, caption: lc, unam: s(l.lvl_unam) };
+                    });
+                    drHierarchies.push({
+                        name: hName,
+                        levels: lvls.map(l => ({ attribute: l.attribute, textAttribute: l.textAttribute })),
+                        sap: { hry: hu, levels: lvls.map(l => l.unam) }
+                    });
+                    sapHierarchies.push({ name: hCap, uniqueName: hu, levels: lvls.map(l => l.caption) });
+                });
                 fields.push({
                     name, alias: caption, dataType: "STRING", type: "DIMENSION", enabled: true,
                     aggregation: "SUM", format: "Auto",
                     relProject: "", relDataset: "", relTable: "",
-                    attributes, hierarchies: [], sapHierarchies,
+                    attributes, hierarchies: drHierarchies, sapHierarchies,
                     textAttribute: txtName, calcMembers: {},
                     sap: { dim: dimUnam }
                 });

@@ -1325,6 +1325,9 @@ function renderAttributesTable(attributes) {
 
     attributes.forEach((attr, idx) => {
 
+        // SAP: los atributos internos de los niveles de jerarquía no se listan
+        if (attr && attr.sap && attr.sap.internal) return;
+
         const row = document.createElement("div");
         row.className = "field-row";
 
