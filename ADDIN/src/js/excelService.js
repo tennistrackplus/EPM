@@ -485,11 +485,17 @@ const ExcelService = {
                 const order = [];
                 const dimensionsMap = {};
 
+                // SAP: el atributo de texto de cada dimensión no se lista
+                // (se pide con «Mostrar ID y texto»).
+                const sapHidden = (window.DracoSapReport && window.DracoSapReport.hiddenAttributes)
+                    ? window.DracoSapReport.hiddenAttributes(modelNameOverride) : null;
+
                 const lastAttrRow = lastRowInColumnValues(atribGrid, 2);
                 for (let R = 2; R <= lastAttrRow; R++) {
                     const dimName = String(cellValue(atribGrid, R, 2)).trim();
                     const attrName = String(cellValue(atribGrid, R, 3)).trim();
                     if (!dimName || !attrName) continue;
+                    if (sapHidden && sapHidden.has(dimName.toUpperCase() + "|" + attrName.toUpperCase())) continue;
 
                     if (!dimensionsMap[dimName]) {
                         dimensionsMap[dimName] = { dimension: dimName, hierarchies: [], attributes: [], labels: {} };

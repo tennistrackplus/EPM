@@ -245,6 +245,30 @@
                     textAttribute: txtName, calcMembers: {},
                     sap: { dim: dimUnam }
                 });
+
+                // Jerarquías de SAP (todas menos la plana): una DIMENSIÓN más cada una,
+                // con clave y texto. En MDX su nombre es el de la característica
+                // relleno con espacios hasta 30 caracteres + el de la jerarquía:
+                // [2CKOQ…403M   Y1/BS_PL]; sus miembros (.MEMBERS) son los nodos.
+                hierarchies.filter(h => s(h.dim_unam) === dimUnam && s(h.hry_unam) && s(h.hry_unam) !== dimUnam).forEach(h => {
+                    const hm = /^\[(\S+)\s+(.+)\]$/.exec(s(h.hry_unam));
+                    if (!hm) return;
+                    const hryUnam = "[" + hm[1].padEnd(30, " ") + hm[2].trim() + "]";
+                    const hCap = caption + " · " + (s(h.hry_cap) || hm[2].trim());
+                    const hName = ident(hCap);
+                    const hTxt = ident(hName + "_TXT");
+                    fields.push({
+                        name: hName, alias: hCap, dataType: "STRING", type: "DIMENSION", enabled: true,
+                        aggregation: "SUM", format: "Auto",
+                        relProject: "", relDataset: "", relTable: "",
+                        attributes: [
+                            { name: hName, alias: hCap, dataType: "STRING", isKey: true, enabled: true, sap: { kind: "key" } },
+                            { name: hTxt, alias: hCap + " (texto)", dataType: "STRING", isKey: false, enabled: true, sap: { kind: "text" } }
+                        ],
+                        hierarchies: [], textAttribute: hTxt, calcMembers: {},
+                        sap: { dim: hryUnam, hierarchyOf: dimUnam }
+                    });
+                });
             });
 
             (meta.measures || []).forEach(m => {
