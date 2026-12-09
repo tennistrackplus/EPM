@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Draco · Prueba conexión S/4 (SICF)</title>
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 20px; max-width: 1100px; }
+  fieldset { border: 1px solid #ccc; margin-bottom: 12px; }
+  label { display: inline-block; margin: 4px 12px 4px 0; }
+  input[type=text], input[type=password] { width: 220px; }
+  #url { width: 420px; }
+  textarea { width: 100%; height: 150px; font-family: monospace; }
+  button { margin: 4px 6px 4px 0; padding: 6px 12px; }
+  pre { background: #f5f5f5; padding: 10px; max-height: 500px; overflow: auto; white-space: pre-wrap; }
+  .ok { color: #0a7a2f; } .err { color: #b00020; }
+  table { border-collapse: collapse; margin-top: 8px; }
+  td, th { border: 1px solid #ccc; padding: 3px 8px; text-align: right; }
+  th { background: #eee; }
+</style>
+</head>
+<body>
+<h2>Draco · Prueba de conexión a S/4 (servicio ZCL_DRACO_BW_SERVICE)</h2>
+
+<fieldset>
+  <legend>Conexión</legend>
+  <label>URL del servicio <input id="url" type="text" placeholder="https://s4host:44300/sap/zdraco/bw"></label>
+  <label>Mandante <input id="client" type="text" value="100" style="width:60px"></label>
+  <label>Idioma <input id="lang" type="text" value="ES" style="width:40px"></label><br>
+  <label>Usuario <input id="user" type="text" autocomplete="username"></label>
+  <label>Contraseña <input id="pwd" type="password" autocomplete="current-password"></label>
+  <label><input id="lna" type="checkbox"> SAP en red interna (targetAddressSpace: "local")</label><br>
+  <button onclick="ping()">1 · Login (/ping)</button>
+  <span id="status"></span>
+</fieldset>
+
+<fieldset>
+  <legend>Metadatos</legend>
+  <label>Buscar <input id="search" type="text" value="CSRPT30"></label>
+  <button onclick="call('queries', {search: v('search')})">2 · /queries</button><br>
+  <label>Query <input id="query" type="text" value="2CCSRPT30Q"></label>
+  <button onclick="call('metadata', {query: v('query')})">3 · /metadata</button>
+  <button onclick="call('metadata', {query: v('query'), full: 'X'})">/metadata completo</button>
+  <button onclick="call('defaults', {query: v('query')})">4 · /defaults</button><br>
+  <label>Dimensión <input id="dim" type="text" value="[2CI4Q9Y0MCBNOG272A2RINRBMLY]" style="width:320px"></label>
+  <button onclick="call('members', {query: v('query'), dim: v('dim'), max: '200'})">/members</button>
+</fieldset>
+
+<fieldset>
+  <legend>MDX</legend>
+  <textarea id="mdx">SELECT
+  NON EMPTY {[Measures].[AmountInGroupCurrency]} ON COLUMNS,
+  NON EMPTY [2CKOQHHE8I8D5PG3QB1769H403M].[LEVEL01].MEMBERS ON ROWS
+FROM [2CIMCFNDNCUBE/2CCSRPT30Q]
+SAP VARIABLES
+  [!V000001] INCLUDING 'Y10'
+  [!V000002] INCLUDING 'Y1'
+  [!V000003] INCLUDING '004.2023'
+  [!V000004] INCLUDING 'PER'
+  [!V000005] INCLUDING '20230430'
+  [!V000006] INCLUDING 'CG0'
+  [!V000007] INCLUDING '$'
+  [!V000009] INCLUDING '$'
+  [!V000011] INCLUDING '$'</textarea>
+  <button onclick="runMdx()">5 · Ejecutar /mdx</button>
+  <div id="grid"></div>
+</fieldset>
+
+<pre id="out"></pre>
+
+<script>
+const v = id => document.getElementById(id).value.trim();
+const out = (txt, cls) => { const o = document.getElementById("out"); o.className = cls || ""; o.textContent = txt; };
+
+// Llamada "simple" para CORS: POST de formulario, sin cabeceras propias,
+// sin cookies. El login va en los campos sap-user / sap-password.
+async function call(path, params) {
+  const body = new URLSearchParams({
+    "sap-user": v("user"), "sap-password": document.getElementById("pwd").value,
+    "sap-client": v("client"), "sap-language": v("lang"), ...params
+  });
+  const opts = { method: "POST", body, credentials: "omit", cache: "no-store" };
+  if (document.getElementById("lna").checked) opts.targetAddressSpace = "local";
+  const t0 = performance.now();
+  out("Llamando a /" + path + " ...");
+  let res;
+  try {
+    res = await fetch(v("url").replace(/\/+$/, "") + "/" + path, opts);
+  } catch (e) {
+    // Sin cabecera CORS (p. ej. 401 de logon del ICF) el navegador solo da "error de red"
+    out("Error de red: usuario/contraseña incorrectos, SAP no accesible, certificado HTTPS no válido, " +
+        "origen no permitido en CORS o acceso a red local bloqueado.\n\n" + e, "err");
+    return null;
+  }
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch (e) { /* no es JSON */ }
+  const ms = Math.round(performance.now() - t0);
+  if (!res.ok || (data && data.error)) {
+    out(`HTTP ${res.status} (${ms} ms)\n` + (data ? JSON.stringify(data, null, 2) : text), "err");
+    return null;
+  }
+  out(`HTTP ${res.status} (${ms} ms)\n` + JSON.stringify(data, null, 2), "ok");
+  return data;
+}
+
+async function ping() {
+  const st = document.getElementById("status");
+  const d = await call("ping", {});
+  if (d) {
+    st.innerHTML = `<span class="ok">Conectado como ${d.user} · mandante ${d.client} · ${d.system}</span>`;
+  } else {
+    // No reintentar: varios intentos fallidos bloquean el usuario en SAP
+    document.getElementById("pwd").value = "";
+    st.innerHTML = `<span class="err">Login fallido. Contraseña borrada (no se reintenta).</span>`;
+  }
+}
+
+async function runMdx() {
+  const d = await call("mdx", { mdx: document.getElementById("mdx").value });
+  document.getElementById("grid").innerHTML = d ? renderGrid(d) : "";
+}
+
+// Pinta ejes 0 (columnas) y 1 (filas). Celda = col + fila * nº columnas
+function renderGrid(d) {
+  const cols = (d.axes.find(a => a.axis === 0) || { tuples: [{}] }).tuples;
+  const rows = (d.axes.find(a => a.axis === 1) || { tuples: [{ members: [] }] }).tuples;
+  const cells = new Map((d.cells || []).map(c => [c.ordinal, c]));
+  const cap = t => (t.members || []).map(m => m.caption).join(" / ");
+  let h = "<table><tr><th></th>" + cols.map(c => `<th>${cap(c)}</th>`).join("") + "</tr>";
+  rows.forEach((r, ri) => {
+    h += `<tr><th style="text-align:left">${cap(r)}</th>`;
+    cols.forEach((c, ci) => {
+      const cell = cells.get(ci + ri * cols.length);
+      h += `<td>${cell ? (cell.formatted || cell.value) : ""}</td>`;
+    });
+    h += "</tr>";
+  });
+  return h + "</table>";
+}
+</script>
+</body>
+</html>
