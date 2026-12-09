@@ -342,14 +342,34 @@
             return i >= 0 ? i : (nC === plan.measures.length ? k : -1);
         });
 
+        // Miembro de cada dimensión dentro de la tupla. El BAPI no siempre
+        // informa la dimensión del miembro, así que se prueba en este orden:
+        // 1) campo dimension, 2) prefijo «[DIM].» del nombre único,
+        // 3) posición (las tuplas siguen el orden del CROSSJOIN = plan.dims).
+        const memberFor = (members, dim) => {
+            const D = U(dim);
+            let m = members.find(x => x && U(x.dimension) === D);
+            if (m) return m;
+            m = members.find(x => x && U(x.uniqueName || x.unique_name).startsWith(D + "."));
+            if (m) return m;
+            const pos = plan.dims.findIndex(d => U(d) === D);
+            return (pos >= 0 && members.length === plan.dims.length) ? members[pos] : null;
+        };
+
+        if (rowTuples.length && plan.dims.length) {
+            console.log("[Draco SAP] primera tupla de filas:", JSON.stringify(rowTuples[0]));
+        }
+
         const records = [];
         rowTuples.forEach((t, ri) => {
-            const byDim = {};
-            (t.members || []).forEach(m => { byDim[m.dimension] = m; });
+            const members = t.members || [];
             const rec = axisFields.map(f => {
-                const m = byDim[f.dim];
+                const m = memberFor(members, f.dim);
                 if (!m) return "";
-                return f.kind === "text" ? (m.caption || "") : keyOf(m.uniqueName);
+                const unam = m.uniqueName || m.unique_name || "";
+                const cap = m.caption || "";
+                if (f.kind === "text") return cap || keyOf(unam);
+                return unam ? keyOf(unam) : cap;
             });
             for (let k = 0; k < nMeas; k++) {
                 const ci = measIdx[k];
