@@ -295,7 +295,6 @@ const LoginApp = {
             Connections.remove(id);
             this.showAlert("Conexión eliminada.");
             this.renderList();
-            if (window.SapPanel) SapPanel.updateEntryButton();
             return;
         }
         btn.dataset.confirm = "1";
@@ -412,7 +411,6 @@ const LoginApp = {
         if (ok) {
             const info = S4.sessionInfo(conn.id) || {};
             this.showAlert(`Conectado a SAP como ${info.user || ""} (mandante ${info.client || "?"}, sistema ${info.system || "?"}).`);
-            if (window.SapPanel) SapPanel.updateEntryButton();
         }
     },
 
@@ -694,7 +692,6 @@ const LoginApp = {
         if (conn.provider === "sap") {
             if (window.S4) S4.logout(conn.id);   // config cambiada: sesión nueva
             this.switchView("list");
-            if (window.SapPanel) SapPanel.updateEntryButton();
             await this.connectSap(conn);
             return;
         }

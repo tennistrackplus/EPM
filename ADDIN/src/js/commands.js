@@ -2817,6 +2817,10 @@ async function dracoExecuteTracked(sql, billingProjectId, kind) {
 }
 
 async function dracoExecuteSQLInner(sql, billingProjectId) {
+    // Informe sobre un modelo de SAP: se ejecuta la MDX (js/sapReport.js)
+    if (sql && typeof sql === "object" && sql.sapMdx && window.DracoSapReport) {
+        return await window.DracoSapReport.execute(sql);
+    }
     // Variables ($NOMBRE$ en las líneas EPM_VALUE de un eje Estático, ver
     // js/variablesStore.js): el SQL se genera con el marcador y se sustituye
     // por el valor AQUÍ, justo antes de ejecutarlo. Así un SQL guardado (Tablas
@@ -3351,6 +3355,7 @@ async function jsonPaintValues(context, json, reportId) {
  * para adelantar las consultas en paralelo, actualizarTodosCore.
  */
 async function dracoBuildFixedSQL(reportId) {
+    if (window.DracoSapReport) window.DracoSapReport.assertDynamicOnly("fijo");
     let sql;
     await Excel.run(async (context) => {
         let tSub = performance.now(); // sub-marcas dentro de "Generando SQL"
@@ -4556,6 +4561,7 @@ async function finishDracoFixedReport(context, reportId, editReportGrid) {
 
 /** SQL de un informe Híbrido: { built: {sql, plan}, grid } (ver dracoBuildFixedSQL). */
 async function dracoBuildHybridSQL(reportId) {
+    if (window.DracoSapReport) window.DracoSapReport.assertDynamicOnly("híbrido");
     let built, grid;
     await Excel.run(async (context) => {
         const editReportGrid = await getEditReportGrid(context, reportId);
@@ -5861,6 +5867,8 @@ function dracoDedupAxisNames() {
 }
 
 function buildSQL(relGrid, measuresGrid, atributesGrid, subtotalsOnTop) {
+    // Modelo semántico de SAP: MDX en lugar de SQL (js/sapReport.js)
+    if (window.DracoSapReport && window.DracoSapReport.isActive()) return window.DracoSapReport.buildQuery();
     dracoIndexCalcAttrs(atributesGrid); // atributos calculados del modelo
     dracoDedupAxisNames();
     if (ReportState.Rows.length === 0 && ReportState.Columns.length === 0 && ReportState.Measures.length === 0) {

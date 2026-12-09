@@ -168,22 +168,97 @@
         },
 
         /**
-         * Lee una query y construye el "modelo SAP" que guarda el add-in
-         * (SapStore, separado de los modelos semánticos de BigQuery).
+         * Lee una query y la convierte en un MODELO SEMÁNTICO de Draco (mismo
+         * formato que los de BigQuery: { fact, fields }), de SOLO LECTURA:
+         *   - tabla de hechos  -> la query (fact.table) sobre su InfoProvider
+         *   - ratios           -> medidas
+         *   - características  -> dimensiones con atributos:
+         *        <DIM>      clave del miembro (Key)
+         *        <DIM>_TXT  texto del miembro (atributo de texto de la clave)
+         *        resto de atributos de SAP: se listan, desactivados (aún no se consultan)
+         *     y sus jerarquías de SAP en «sapHierarchies» (se ven en el modelo;
+         *     los informes aún no las usan).
+         * Lo de SAP que necesita el motor MDX (nombres únicos) va en «sap».
          */
-        async readQueryModel(connectionId, query) {
+        async buildSemanticModel(connectionId, query, description) {
             const conn = this.getConnection(connectionId);
             const [meta, defs] = await Promise.all([
-                this.metadata(connectionId, query, false),
+                this.metadata(connectionId, query, true),
                 this.defaults(connectionId, query)
             ]);
             const s = v => (v === undefined || v === null) ? "" : String(v).trim();
-            const measures = (meta.measures || []).map(m => ({
-                uniqueName: s(m.mes_unam), caption: s(m.mes_cap) || s(m.mes_nam)
-            })).filter(m => m.uniqueName);
-            const dimensions = (meta.dimensions || [])
-                .filter(d => s(d.dim_unam) && s(d.dim_unam) !== "[Measures]" && s(d.dim_type) !== "2")
-                .map(d => ({ uniqueName: s(d.dim_unam), caption: s(d.dim_cap) || s(d.dim_nam) }));
+            const taken = new Set();
+            const ident = (caption, fallback) => {
+                let base = s(caption || fallback).normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+                    .toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+                if (!base) base = "CAMPO";
+                if (!/^[A-Z_]/.test(base)) base = "F_" + base;
+                base = base.slice(0, 60);
+                let name = base, n = 2;
+                while (taken.has(name)) name = base + "_" + (n++);
+                taken.add(name);
+                return name;
+            };
+            const inner = unam => s(unam).replace(/^\[|\]$/g, "");
+
+            const dims = (meta.dimensions || []).filter(d => s(d.dim_unam) && s(d.dim_unam) !== "[Measures]" && s(d.dim_type) !== "2");
+            const hierarchies = meta.hierarchies || [];
+            const levels = meta.levels || [];
+            const properties = meta.properties || [];
+
+            const fields = [];
+
+            dims.forEach(d => {
+                const dimUnam = s(d.dim_unam);
+                const caption = s(d.dim_cap) || inner(dimUnam);
+                const name = ident(caption, inner(dimUnam));
+                const txtName = ident(name + "_TXT");
+                const attributes = [
+                    { name, alias: caption, dataType: "STRING", isKey: true, enabled: true, sap: { kind: "key" } },
+                    { name: txtName, alias: caption + " (texto)", dataType: "STRING", isKey: false, enabled: true, sap: { kind: "text" } }
+                ];
+                // Atributos de SAP (propiedades del nivel): salen en el modelo, desactivados
+                const own = inner(dimUnam);
+                const seenProp = new Set();
+                properties.filter(p => s(p.dim_unam) === dimUnam && s(p.prpty_type) === "1").forEach(p => {
+                    const pn = s(p.prpty_nam);
+                    const pin = pn.replace(/^\[|\]$/g, "");
+                    if (!pn || seenProp.has(pn) || pin.slice(1) === own) return;   // clave/textos de la propia característica
+                    seenProp.add(pn);
+                    attributes.push({ name: ident(name + "_" + (s(p.prpty_cap) || pin)), alias: s(p.prpty_cap) || pin,
+                        dataType: "STRING", isKey: false, enabled: false, sap: { kind: "prop", prop: pn } });
+                });
+                const sapHierarchies = hierarchies
+                    .filter(h => s(h.dim_unam) === dimUnam && s(h.hry_unam) && s(h.hry_unam) !== dimUnam)
+                    .map(h => ({
+                        name: s(h.hry_cap) || s(h.hry_nam),
+                        uniqueName: s(h.hry_unam),
+                        levels: levels.filter(l => s(l.hry_unam) === s(h.hry_unam))
+                            .sort((a, b) => Number(a.lvl_number) - Number(b.lvl_number))
+                            .map(l => s(l.lvl_cap) || s(l.lvl_nam))
+                    }));
+                fields.push({
+                    name, alias: caption, dataType: "STRING", type: "DIMENSION", enabled: true,
+                    aggregation: "SUM", format: "Auto",
+                    relProject: "", relDataset: "", relTable: "",
+                    attributes, hierarchies: [], sapHierarchies,
+                    textAttribute: txtName, calcMembers: {},
+                    sap: { dim: dimUnam }
+                });
+            });
+
+            (meta.measures || []).forEach(m => {
+                const unam = s(m.mes_unam);
+                if (!unam) return;
+                const caption = s(m.mes_cap) || s(m.mes_nam) || unam;
+                fields.push({
+                    name: ident(caption, s(m.mes_nam)), alias: caption, dataType: "FLOAT", type: "MEASURE", enabled: true,
+                    aggregation: "SUM", format: "Auto",
+                    relProject: "", relDataset: "", relTable: "", attributes: [], hierarchies: [],
+                    sap: { measure: unam }
+                });
+            });
+
             const variables = (defs.variables || []).map(v => ({
                 name: s(v.name),
                 caption: s(v.caption),
@@ -195,19 +270,23 @@
                 defaultText: s(v.defaultTxt),
                 source: s(v.source)
             })).sort((a, b) => a.ordinal - b.ordinal);
+
+            const cube = s(meta.cube) || s(defs.cube);
             return {
-                type: "sap",
-                version: 1,
-                connectionId,
-                connectionName: conn ? conn.name : "",
-                query,
-                cube: s(meta.cube) || s(defs.cube),
-                catalog: s(meta.catalog),
-                measures,
-                dimensions,
-                variables,
-                globalParameters: defs.globalParameters || null,
-                openedAt: new Date().toISOString()
+                source: "sap",
+                readOnly: true,
+                fact: { project: s(meta.catalog) || cube.split("/")[0], dataset: "SAP", table: query },
+                fields,
+                sap: {
+                    connectionId,
+                    connectionName: conn ? conn.name : "",
+                    query,
+                    cube,
+                    description: s(description),
+                    variables,
+                    globalParameters: defs.globalParameters || null,
+                    openedAt: new Date().toISOString()
+                }
             };
         }
     };

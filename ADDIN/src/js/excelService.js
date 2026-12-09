@@ -357,6 +357,11 @@ async function svcFetchWithTimeout(url, options) {
 }
 
 async function executeSQLBigQuery(sql) {
+    // Modelo semántico de SAP: los valores de un campo salen de sus miembros (js/sapReport.js)
+    if (typeof window !== "undefined" && window.DracoSapReport) {
+        const sapJson = await window.DracoSapReport.maybeMemberQuery(sql);
+        if (sapJson !== null) return sapJson;
+    }
     // Databricks (pasarela del cliente): mismo formato de texto que BigQuery.
     if (typeof Provider !== "undefined" && Provider.isDatabricks && Provider.isDatabricks()) {
         return await DBX.runQueryRaw(sql);

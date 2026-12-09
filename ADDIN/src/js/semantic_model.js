@@ -91,6 +91,39 @@ function resetFactAndFieldsUI() {
     document.getElementById("fieldsList").innerHTML = "";
     document.getElementById("fieldsCard").style.display = "none";
 
+    smSetSapReadOnly(false);
+
+}
+
+/* ---------------------------------------------------------------------
+ * MODELOS DE SAP (query de S/4HANA abierta desde la pestaña SAP, ver
+ * js/s4.js -> buildSemanticModel): mismo formato que el resto, pero de
+ * SOLO LECTURA. No se lee ninguna tabla: los campos vienen del propio
+ * modelo guardado. La vista entra en modo «sm-sap-ro» (CSS en
+ * taskpane.html) y no se puede guardar ni editar.
+ * ------------------------------------------------------------------- */
+function smIsSapModel(model) {
+    return !!(model && model.source === "sap");
+}
+
+function smCurrentIsSap() {
+    try { return smIsSapModel(currentModel ? window.SemanticModelStore.getModel(currentModel) : null); } catch (e) { return false; }
+}
+
+function smSetSapReadOnly(on) {
+    const view = document.getElementById("view-modelo");
+    if (view) view.classList.toggle("sm-sap-ro", !!on);
+}
+
+function loadSapModelFields(model) {
+    const sap = model.sap || {};
+    document.getElementById("factFullConcat").value = `SAP · ${sap.query || model.fact.table} · ${sap.cube || ""}${sap.description ? " · " + sap.description : ""}`;
+    fieldsState = JSON.parse(JSON.stringify(model.fields || []));
+    smSetSapReadOnly(true);
+    smSelection.clear();
+    renderFieldsTable();
+    document.getElementById("fieldsCard").style.display = "block";
+    smMarkSaved();
 }
 
 /**
@@ -150,8 +183,8 @@ function initEvents() {
 
     });
 
-    document.getElementById("sapSearchBtn").addEventListener("click", () => openTreeModal("FACT"));
-    document.getElementById("factFullConcat").addEventListener("click", () => openTreeModal("FACT"));
+    document.getElementById("sapSearchBtn").addEventListener("click", () => { if (!smCurrentIsSap()) openTreeModal("FACT"); });
+    document.getElementById("factFullConcat").addEventListener("click", () => { if (!smCurrentIsSap()) openTreeModal("FACT"); });
 
     document.getElementById("dimSapSearchBtn").addEventListener("click", () => openTreeModal("DIM"));
     document.getElementById("dimRelFullConcat").addEventListener("click", () => openTreeModal("DIM"));
@@ -255,7 +288,10 @@ async function onLkmlModelImported(modelName) {
         select.value = modelName;
     }
 
-    showToast(`Modelo semántico "${modelName}" importado desde LookML.`, "success");
+    const importedModel = window.SemanticModelStore.getModel(modelName);
+    showToast(smIsSapModel(importedModel)
+        ? `Query de SAP abierta como modelo semántico "${modelName}" (solo lectura).`
+        : `Modelo semántico "${modelName}" importado desde LookML.`, "success");
 
     try {
         await loadModel(modelName);
@@ -599,6 +635,12 @@ async function loadModel(modelName)
             (model.fact.project||"")+"."+(model.fact.dataset||"")+"."+(model.fact.table||"");
 
     }
+
+    if (smIsSapModel(model)) {
+        loadSapModelFields(model);
+        return;
+    }
+    smSetSapReadOnly(false);
 
     await fetchFactFields(true);
 
@@ -1061,7 +1103,9 @@ function renderFieldsTable() {
         const fieldNameDiv = document.createElement("div");
         fieldNameDiv.className = "field-name";
         const virtualMeasure = isVirtualMeasure(field);
-        fieldNameDiv.textContent = group
+        fieldNameDiv.textContent = field.sap
+            ? `${field.name} · ${field.type === "MEASURE" ? "ratio de SAP" : "característica de SAP" + ((field.sapHierarchies || []).length ? " · " + field.sapHierarchies.length + " jerarquías" : "")}`
+            : group
             ? `${field.name} · ${(field.attributes || []).filter(a => a.name !== field.name).length || (field.attributes || []).length} campos`
             : virtualMeasure ? `${field.name} · ${field.measureKind === "CALC" ? "calculada" : "filtrada"}` : field.name;
         if (virtualMeasure) row.classList.add("field-virtual");
@@ -1101,7 +1145,7 @@ function renderFieldsTable() {
     });
 }
 
-function updateFieldAlias(index, val) { fieldsState[index].alias = val; }
+function updateFieldAlias(index, val) { if (smCurrentIsSap()) return; fieldsState[index].alias = val; }
 function updateFieldType(index, val) {
     const field = fieldsState[index];
     if (val !== "DIMENSION" && isFactGroup(field)) ungroup(field);
@@ -1113,7 +1157,7 @@ function updateFieldType(index, val) {
     }
     renderFieldsTable();
 }
-function updateFieldEnabled(index, val) { fieldsState[index].enabled = val; }
+function updateFieldEnabled(index, val) { if (smCurrentIsSap()) { renderFieldsTable(); return; } fieldsState[index].enabled = val; }
 
 function openConfigModal(index) {
     currentConfigFieldIndex = index;
@@ -1624,6 +1668,7 @@ function closeSmContextMenu() {
 function openSmContextMenu(e, idx) {
     e.preventDefault();
     closeSmContextMenu();
+    if (smCurrentIsSap()) return;   // modelo de SAP: solo lectura
     const field = fieldsState[idx];
     if (!smSelection.has(field.name)) { smSelection = new Set([field.name]); smAnchor = field.name; paintSelection(); }
 
@@ -2176,6 +2221,31 @@ function renderHierarchiesList() {
 
     container.innerHTML = "";
 
+    // Jerarquías de SAP: solo se muestran (nombre y niveles); los informes aún no las usan
+    if (field.sap && Array.isArray(field.sapHierarchies)) {
+        if (!field.sapHierarchies.length) {
+            container.innerHTML = `<div class="hierarchy-empty">Esta característica no tiene jerarquías en SAP.</div>`;
+            return;
+        }
+        field.sapHierarchies.forEach(h => {
+            const row = document.createElement("div");
+            row.className = "hierarchy-row";
+            const infoDiv = document.createElement("div");
+            infoDiv.className = "hierarchy-info";
+            const nameDiv = document.createElement("div");
+            nameDiv.className = "hierarchy-name";
+            nameDiv.textContent = h.name;
+            const summaryDiv = document.createElement("div");
+            summaryDiv.className = "hierarchy-levels-summary";
+            summaryDiv.textContent = (h.levels || []).join(" › ") || "(sin niveles)";
+            infoDiv.appendChild(nameDiv);
+            infoDiv.appendChild(summaryDiv);
+            row.appendChild(infoDiv);
+            container.appendChild(row);
+        });
+        return;
+    }
+
     const hierarchies = field.hierarchies || [];
 
     if (hierarchies.length === 0) {
@@ -2610,6 +2680,11 @@ async function generateSemanticModelInExcel() {
 
     if (currentModel === "") {
         showToast("Indica primero el nombre del modelo.", "error");
+        return;
+    }
+
+    if (smCurrentIsSap()) {
+        showToast("Este modelo viene de una query de SAP y es de solo lectura.", "error");
         return;
     }
 

@@ -79,25 +79,19 @@
                         return;
                     }
 
-                    // Abrir una query de SAP: se lee aquí (metadatos + valores por
-                    // defecto) y se guarda en SapStore, NUNCA en SemanticModelStore.
+                    // Abrir una query de SAP: se lee aquí con la sesión de SAP del
+                    // panel y se convierte en un modelo semántico (solo lectura) que
+                    // se guarda igual que cualquier otro (ver más abajo).
                     if (payload && payload.sapOpen && payload.modelName) {
                         try {
-                            if (!window.S4 || !window.SapStore) throw new Error("El conector SAP no está disponible en este panel.");
+                            if (!window.S4) throw new Error("El conector SAP no está disponible en este panel.");
                             const o = payload.sapOpen;
-                            const model = await window.S4.readQueryModel(String(o.connectionId || ""), String(o.query || ""));
-                            model.description = String(o.description || "");
-                            await window.SapStore.saveModel(payload.modelName, model);
+                            payload.model = await window.S4.buildSemanticModel(String(o.connectionId || ""), String(o.query || ""), String(o.description || ""));
                         } catch (err) {
                             console.error("No se pudo abrir la query de SAP:", err);
                             try { dialog.messageChild(JSON.stringify({ error: (err && err.message) || String(err) })); } catch (e2) { dialog.close(); }
                             return;
                         }
-                        dialog.close();
-                        if (typeof window.dracoOnSapModelOpened === "function") {
-                            try { await window.dracoOnSapModelOpened(payload.modelName); } catch (uiErr) { console.error("Query SAP abierta, pero falló el refresco del panel:", uiErr); }
-                        }
-                        return;
                     }
 
                     // Abrir una Metric View creada por Draco: se lee aquí su
