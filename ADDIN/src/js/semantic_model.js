@@ -1325,6 +1325,9 @@ function renderAttributesTable(attributes) {
 
     attributes.forEach((attr, idx) => {
 
+        // SAP: los atributos internos de las jerarquías no se listan (se ven en Jerarquías)
+        if (attr && attr.sap && attr.sap.internal) return;
+
         const row = document.createElement("div");
         row.className = "field-row";
 
@@ -2237,7 +2240,7 @@ function renderHierarchiesList() {
             nameDiv.textContent = h.name;
             const summaryDiv = document.createElement("div");
             summaryDiv.className = "hierarchy-levels-summary";
-            summaryDiv.textContent = (h.levels || []).join(" › ") || "(sin niveles)";
+            summaryDiv.textContent = (h.levels || []).join(" › ") || String(h.uniqueName || "").replace(/\s+/g, " ");
             infoDiv.appendChild(nameDiv);
             infoDiv.appendChild(summaryDiv);
             row.appendChild(infoDiv);
