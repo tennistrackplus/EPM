@@ -11021,8 +11021,10 @@ async function jsonTo3MatricesCore(context, json, reportIdOverride) {
             if (iAux === null) continue; // "Solo texto": el ID no se pinta
 
             if (String(V[i]).toLowerCase().indexOf("null") !== 0) {
-                const indent = flag === 1 ? 0 : Math.max(0, flag - 1);
+                let indent = flag === 1 ? 0 : Math.max(0, flag - 1);
                 const text = coerceMemberLiteral(V[i]);
+                // SAP: jerarquía de SAP (una columna) -> sangría del nivel del nodo
+                if (window.DracoSapReport) { const si = window.DracoSapReport.indentFor(reportId, fieldsFilas[i].attr, V[i]); if (si !== null) indent = si; }
                 // Eje Estático: se escribe como fórmula EPM_VALUE editable
                 // (mismo formato que lee el flujo Fijo), no como texto plano.
                 // El valor va SIN convertir a número (conserva "000").
@@ -11124,8 +11126,10 @@ async function jsonTo3MatricesCore(context, json, reportIdOverride) {
             if (iAux === null) continue; // "Solo texto": el ID no se pinta
 
             if (String(V[i]).toLowerCase().indexOf("null") !== 0) {
-                const indent = flag === 1 ? 0 : Math.max(0, flag - 1);
+                let indent = flag === 1 ? 0 : Math.max(0, flag - 1);
                 const text = coerceMemberLiteral(V[i]);
+                // SAP: jerarquía de SAP (una columna) -> sangría del nivel del nodo
+                if (window.DracoSapReport) { const si = window.DracoSapReport.indentFor(reportId, fieldsColumnas[i].attr, V[i]); if (si !== null) indent = si; }
                 const pI = planColumnas.idPartnerReal[i];
                 const cellVal = colsStatic
                     ? (pI ? buildEpmValueFormula(fieldsColumnas[pI].dim, fieldsColumnas[pI].attr, dracoMemberValue(V[pI]), dracoMemberValue(V[i]))

@@ -119,7 +119,7 @@
             if (!attr) throw new Error(`SAP: el campo «${attrName}» no es un atributo de «${f.Dimension}».`);
             if (attrKind(attr) === "prop") throw new Error(`SAP: el atributo «${attr.alias || attr.name}» todavía no se puede usar en informes (solo clave y texto).`);
             const t = sapTarget(dim, attr);
-            return { axis, dim: t.dim, kind: t.kind, desc: f.Sort === "DESC", sapOrder: t.sapOrder };
+            return { axis, dim: t.dim, kind: t.kind, desc: f.Sort === "DESC", sapOrder: t.sapOrder, attrName: attr.name };
         };
         const cols = (ReportState.Columns || []).map(f => axisField(f, "C"));
         const rows = (ReportState.Rows || []).map(f => axisField(f, "R"));
@@ -414,9 +414,11 @@
 
         const records = [];
         const orders = [];          // por registro: posición en SAP del miembro de cada campo del eje
+        const levels = [];          // por registro: nivel (LVL_NUMBER) del miembro de cada campo del eje
         const firstPos = new Map(); // dim|nombre único -> primera posición en el eje
         rowTuples.forEach((t, ri) => {
             const members = t.members || [];
+            levels.push(axisFields.map(f => { const m = memberFor(members, f.dim); return m ? Number(m.level) || 0 : 0; }));
             orders.push(axisFields.map(f => {
                 const m = memberFor(members, f.dim);
                 const k = f.dim + "|" + (m ? (m.uniqueName || m.unique_name || m.caption || "") : "");
@@ -441,6 +443,7 @@
             records.push(rec);
         });
         records.sapOrder = orders;
+        records.sapLevel = levels;
         return records;
     }
 
@@ -463,6 +466,20 @@
 
         const result = await S4.runMdx(connId, mdx);
         const records = toRecords(result, q.plan);
+
+        // Sangría de las jerarquías de SAP para el pintado: campo|valor -> nivel (desde 0)
+        const indent = new Map();
+        [...q.plan.cols, ...q.plan.rows].forEach((f, j) => {
+            if (!f.sapOrder) return;
+            const lv = records.map((r, n) => records.sapLevel[n][j]);
+            const min = lv.length ? Math.min(...lv) : 0;
+            records.forEach((r, n) => {
+                const v = r[j];
+                if (v === null || v === undefined || v === "") return;
+                indent.set(U(f.attrName) + "|" + String(v), lv[n] - min);
+            });
+        });
+        sapIndents.set(String(q.reportId), indent);
 
         const nCols = q.plan.cols.length, nRows = q.plan.rows.length;
         const colIdx = q.plan.cols.map((_, i) => i);
@@ -534,6 +551,18 @@
         return bqJson(cols.map(c => c.name), rows);
     }
 
+    // Sangrías del último refresco de cada informe (ver execute)
+    const sapIndents = new Map();
+    /** Sangría (nivel del nodo) de un valor de una jerarquía de SAP en el informe; null si no aplica */
+    function indentFor(reportId, attr, rawValue) {
+        const m = sapIndents.get(String(reportId));
+        if (!m || !m.size) return null;
+        let v = String(rawValue === null || rawValue === undefined ? "" : rawValue).trim();
+        if (v.length > 1 && v[0] === '"' && v[v.length - 1] === '"') v = v.slice(1, -1);
+        const k = U(attr) + "|" + v;
+        return m.has(k) ? m.get(k) : null;
+    }
+
     /** «DIM|ATRIBUTO» que el taskpane no lista en un modelo de SAP (los atributos de texto) */
     function hiddenAttributes(modelName) {
         try {
@@ -556,5 +585,5 @@
         }
     }
 
-    window.DracoSapReport = { isActive, buildQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
+    window.DracoSapReport = { isActive, buildQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
 })();
