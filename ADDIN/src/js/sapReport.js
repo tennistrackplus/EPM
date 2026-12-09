@@ -451,6 +451,8 @@
     // Punto 2: ejecutar el objeto MDX -> texto tipo BigQuery
     // -----------------------------------------------------------------
     async function execute(q) {
+        if (q.mode === "fixed") return executeFixed(q);
+        if (q.mode === "hybrid") return executeHybrid(q);
         const model = window.SemanticModelStore.getModel(q.modelName);
         if (!model || model.source !== "sap") throw new Error("SAP: el modelo «" + q.modelName + "» ya no existe.");
         const connId = await ensureSession(model);
@@ -659,6 +661,228 @@
         return m.has(k) ? m.get(k) : null;
     }
 
+    // -----------------------------------------------------------------
+    // Informes estáticos e híbridos: una TUPLA por línea EPM_VALUE
+    // -----------------------------------------------------------------
+    // Condiciones de una línea ({Dimension, AttributeName, Value}) -> [{dim, kind, value}]
+    function lineConds(model, defs) {
+        return (defs || []).map(d => {
+            const dimField = findDim(model, d.Dimension);
+            if (!dimField) throw new Error(`SAP: la dimensión «${d.Dimension}» de una línea no está en el modelo.`);
+            let attr = findAttr(dimField, d.AttributeName);
+            if (!attr) {
+                const h = (dimField.hierarchies || []).find(x => U(x.name) === U(d.AttributeName));
+                if (h && h.levels && h.levels[0]) attr = findAttr(dimField, h.levels[0].attribute);
+            }
+            if (!attr) throw new Error(`SAP: «${d.AttributeName}» no es un campo de «${d.Dimension}».`);
+            const t = sapTarget(dimField, attr);
+            if (t.kind === "prop") throw new Error(`SAP: el atributo «${attr.alias || attr.name}» todavía no se puede usar en líneas.`);
+            return { dim: t.dim, kind: t.kind, value: String(d.Value === null || d.Value === undefined ? "" : d.Value) };
+        });
+    }
+
+    // Tuplas MDX de un eje estático: todas con las mismas características y en el
+    // mismo orden (las que una línea no usa van con su miembro [All]); la medida,
+    // si se pasa, va al final de la tupla.
+    function tuplesFor(lines, captionMaps) {
+        const dims = [];
+        lines.forEach(l => l.conds.forEach(c => { if (!dims.includes(c.dim)) dims.push(c.dim); }));
+        return lines.map(l => {
+            const parts = dims.map(d => {
+                const c = l.conds.find(x => x.dim === d);
+                if (!c) return d + ".[All]";
+                let key = c.value;
+                if (c.kind === "text") {
+                    const keys = (captionMaps[d] && captionMaps[d].get(U(c.value))) || [];
+                    if (!keys.length) throw new Error(`SAP: no se encuentra el miembro con texto «${c.value}».`);
+                    key = keys[0];
+                }
+                return memberRef(d, key);
+            });
+            if (l.measure) parts.push(l.measure);
+            return parts.length === 1 ? parts[0] : "(" + parts.join(", ") + ")";
+        });
+    }
+
+    async function captionMapsForLines(connId, model, lines) {
+        const maps = {};
+        for (const l of lines) for (const c of l.conds) {
+            if (c.kind === "text" && !maps[c.dim]) maps[c.dim] = await captionMap(connId, model, c.dim);
+        }
+        return maps;
+    }
+
+    function measureByName(model, name) {
+        const u = name ? measureUnam(model, name) : "";
+        if (name && !u) throw new Error(`SAP: la medida «${name}» no es un ratio de la query.`);
+        return u || firstMeasure(model);
+    }
+
+    /** Estático (los dos ejes con líneas EPM_VALUE). Lo llama buildSQLFixed de commands.js. */
+    function buildFixedQuery(args) {
+        const a = activeModel();
+        const model = a.model;
+        const group = (defs) => {
+            const m = new Map();
+            (defs || []).forEach(d => { if (!m.has(d.R)) m.set(d.R, []); m.get(d.R).push(d); });
+            return [...m.entries()].sort((x, y) => Number(x[0]) - Number(y[0])).map(([R, ds]) => ({ id: Number(R), conds: lineConds(model, ds) }));
+        };
+        const spec = {
+            rows: group(args.rowsDefs), cols: group(args.colDefs),
+            rowFallback: Number(args.rowFallback) || 1, colFallback: Number(args.colFallback) || 1,
+            measure: measureByName(model, args.measureName)
+        };
+        const q = { sapMdx: true, mode: "fixed", modelName: a.name, reportId: (typeof ReportState !== "undefined") ? ReportState.ReportId : null, spec, toString() { return this.text; } };
+        try { q.text = fixedMdx(model, spec, {}, (model.sap && model.sap.variables) || []); } catch (e) { q.text = "(MDX: " + e.message + ")"; }
+        return q;
+    }
+
+    function fixedMdx(model, spec, captionMaps, variables) {
+        const cube = (model.sap && model.sap.cube) || "";
+        const rowT = tuplesFor(spec.rows, captionMaps);
+        const colT = tuplesFor(spec.cols, captionMaps);
+        let mdx, where = "";
+        if (colT.length) {
+            mdx = "SELECT\n  {" + colT.join(",\n   ") + "} ON COLUMNS";
+            if (rowT.length) mdx += ",\n  {" + rowT.join(",\n   ") + "} ON ROWS";
+            where = spec.measure;
+        } else {
+            mdx = "SELECT\n  {" + spec.measure + "} ON COLUMNS";
+            if (rowT.length) mdx += ",\n  {" + rowT.join(",\n   ") + "} ON ROWS";
+        }
+        mdx += "\nFROM [" + cube + "]";
+        if (where) mdx += "\nWHERE (" + where + ")";
+        return mdx + sapVariablesClause(variables);
+    }
+
+    async function executeFixed(q) {
+        const model = window.SemanticModelStore.getModel(q.modelName);
+        if (!model || model.source !== "sap") throw new Error("SAP: el modelo «" + q.modelName + "» ya no existe.");
+        const connId = await ensureSession(model);
+        const variables = await reportVariables(q.modelName, model, q.reportId);
+        const maps = await captionMapsForLines(connId, model, [...q.spec.rows, ...q.spec.cols]);
+        const mdx = fixedMdx(model, q.spec, maps, variables);
+        q.text = mdx;
+        console.log("[Draco SAP] MDX (estático) ->\n" + mdx);
+        const res = await S4.runMdx(connId, mdx);
+        const cells = new Map((res.cells || []).map(c => [Number(c.ordinal), c]));
+        const rowIds = q.spec.rows.length ? q.spec.rows.map(l => l.id) : [q.spec.rowFallback];
+        const colIds = q.spec.cols.length ? q.spec.cols.map(l => l.id) : [q.spec.colFallback];
+        // Eje 0 = columnas (si hay líneas de columnas; si no, la medida), eje 1 = filas
+        const out = [];
+        rowIds.forEach((rid, ri) => colIds.forEach((cid, ci) => {
+            const c = cells.get(ci + ri * colIds.length);
+            const raw = c ? String(c.value == null ? "" : c.value).trim() : "";
+            const n = Number(raw);
+            out.push([rid, cid, raw !== "" && isFinite(n) ? n : null]);
+        }));
+        return bqJson(["ROW_ID", "COLUMN_ID", "VALUE"], out);
+    }
+
+    /** Híbrido (un eje con líneas EPM_VALUE y el otro dinámico). Lo llama buildSQLHybrid de commands.js. */
+    function buildHybridQuery(plan, lines, defaultMeasure) {
+        const a = activeModel();
+        const model = a.model;
+        // Eje dinámico: características (o jerarquías de SAP) de sus columnas
+        const dyn = plan.dynCols.map(c => {
+            const dimField = findDim(model, c.dim);
+            const attr = dimField && findAttr(dimField, c.attr);
+            if (!attr) throw new Error(`SAP: «${c.attr}» no es un campo de «${c.dim}».`);
+            const t = sapTarget(dimField, attr);
+            if (t.kind === "prop") throw new Error(`SAP: el atributo «${attr.alias || attr.name}» todavía no se puede usar en informes.`);
+            return t;
+        });
+        const dynMeasures = (plan.dynMeasures || []).map(n => measureByName(model, n));
+        const spec = {
+            staticLines: lines.filter(l => l.id > 0).map(l => ({
+                id: l.id, conds: lineConds(model, l.defs),
+                measure: dynMeasures.length ? "" : measureByName(model, l.measure || defaultMeasure),
+                measureName: l.measure || defaultMeasure
+            })),
+            dyn, dynMeasures,
+            measureNames: plan.measureCols.map(m => m.name),
+            dynMeasureNames: plan.dynMeasures || []
+        };
+        const q = { sapMdx: true, mode: "hybrid", modelName: a.name, reportId: (typeof ReportState !== "undefined") ? ReportState.ReportId : null, spec, toString() { return this.text; } };
+        try { q.text = hybridMdx(model, spec, {}, (model.sap && model.sap.variables) || []); } catch (e) { q.text = "(MDX: " + e.message + ")"; }
+        return q;
+    }
+
+    function hybridMdx(model, spec, captionMaps, variables) {
+        const cube = (model.sap && model.sap.cube) || "";
+        let staticSet = "{" + tuplesFor(spec.staticLines, captionMaps).join(",\n   ") + "}";
+        if (spec.dynMeasures.length) staticSet = "CROSSJOIN(" + staticSet + ", {" + spec.dynMeasures.join(", ") + "})";
+        const dims = [];
+        spec.dyn.forEach(t => { if (!dims.includes(t.dim)) dims.push(t.dim); });
+        let rowsExpr = "";
+        dims.forEach(d => {
+            const set = isHryDim(model, d) ? d + ".MEMBERS" : d + ".[LEVEL01].MEMBERS";
+            rowsExpr = rowsExpr ? `CROSSJOIN(${rowsExpr}, ${set})` : set;
+        });
+        let mdx = "SELECT\n  " + staticSet + " ON COLUMNS";
+        if (rowsExpr) mdx += ",\n  NON EMPTY " + rowsExpr + "\n    DIMENSION PROPERTIES MEMBER_CAPTION ON ROWS";
+        mdx += "\nFROM [" + cube + "]";
+        return mdx + sapVariablesClause(variables);
+    }
+
+    async function executeHybrid(q) {
+        const model = window.SemanticModelStore.getModel(q.modelName);
+        if (!model || model.source !== "sap") throw new Error("SAP: el modelo «" + q.modelName + "» ya no existe.");
+        const connId = await ensureSession(model);
+        const variables = await reportVariables(q.modelName, model, q.reportId);
+        const maps = await captionMapsForLines(connId, model, q.spec.staticLines);
+        const mdx = hybridMdx(model, q.spec, maps, variables);
+        q.text = mdx;
+        console.log("[Draco SAP] MDX (híbrido) ->\n" + mdx);
+        const res = await S4.runMdx(connId, mdx);
+
+        const sp = q.spec;
+        const nM = sp.dynMeasures.length;
+        const nStatic = sp.staticLines.length * (nM || 1);   // tuplas del eje 0
+        const cells = new Map((res.cells || []).map(c => [Number(c.ordinal), c]));
+        const ax1 = (res.axes || []).find(a => Number(a.axis) === 1);
+        const rowTuples = sp.dyn.length ? ((ax1 && ax1.tuples) || []).slice().sort((a, b) => a.ordinal - b.ordinal) : [{ members: [] }];
+        const dimsOrder = [];
+        sp.dyn.forEach(t => { if (!dimsOrder.includes(t.dim)) dimsOrder.push(t.dim); });
+        const memberOf = (members, dim) => {
+            let m = members.find(x => x && normUnam(x.uniqueName || x.unique_name).startsWith(normUnam(dim) + "."));
+            if (m) return m;
+            const pos = dimsOrder.indexOf(dim);
+            return (pos >= 0 && members.length === dimsOrder.length) ? members[pos] : null;
+        };
+        const num = c => { const raw = c ? String(c.value == null ? "" : c.value).trim() : ""; const n = Number(raw); return raw !== "" && isFinite(n) ? n : null; };
+        const mIdx = new Map(sp.measureNames.map((n, k) => [U(n), k]));
+
+        // Resultado con el formato del híbrido: LINE_ID, DYN_ID, P_ID, campos dinámicos, una columna por medida.
+        // DYN_ID = orden de SAP del miembro dinámico (en las jerarquías, cada nodo y debajo sus hijos).
+        const out = [];
+        rowTuples.forEach((t, ri) => {
+            const members = t.members || [];
+            const attrs = sp.dyn.map(d => {
+                const m = memberOf(members, d.dim);
+                if (!m) return null;
+                const unam = m.uniqueName || m.unique_name || "";
+                return d.kind === "text" ? (m.caption || keyOf(unam)) : (unam ? keyOf(unam) : (m.caption || ""));
+            });
+            sp.staticLines.forEach((l, li) => {
+                const vals = new Array(sp.measureNames.length).fill(null);
+                if (nM) {
+                    sp.dynMeasureNames.forEach((name, k) => {
+                        const j = mIdx.get(U(name));
+                        if (j !== undefined) vals[j] = num(cells.get(li * nM + k + ri * nStatic));
+                    });
+                } else {
+                    const j = mIdx.get(U(l.measureName));
+                    if (j !== undefined) vals[j] = num(cells.get(li + ri * nStatic));
+                }
+                if (vals.every(v => v === null) && sp.dyn.length) return;   // sin datos para esta línea
+                out.push([l.id, ri + 1, ri + 1, ...attrs, ...vals]);
+            });
+        });
+        const names = ["LINE_ID", "DYN_ID", "P_ID", ...sp.dyn.map((_, i) => "D" + (i + 1)), ...sp.measureNames.map((_, i) => "M" + (i + 1))];
+        return bqJson(names, out);
+    }
+
     /** «DIM|ATRIBUTO» que el taskpane no lista en un modelo de SAP (los atributos de texto) */
     function hiddenAttributes(modelName) {
         try {
@@ -681,5 +905,5 @@
         }
     }
 
-    window.DracoSapReport = { isActive, buildQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
+    window.DracoSapReport = { isActive, buildQuery, buildFixedQuery, buildHybridQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
 })();
