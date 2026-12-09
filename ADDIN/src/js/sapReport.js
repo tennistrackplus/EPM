@@ -481,6 +481,30 @@
         });
         sapIndents.set(String(q.reportId), indent);
 
+        // Árbol de cada jerarquía de SAP (para contraer/expandir): clave del nodo -> clave del padre.
+        // Los nodos llegan en el orden de SAP (cada nodo y debajo sus hijos), así que el padre
+        // de un nodo es el último nodo anterior de nivel menor.
+        const parents = new Map();
+        [...q.plan.cols, ...q.plan.rows].forEach((f, j) => {
+            if (!f.sapOrder || f.kind !== "key") return;
+            const nodes = new Map();   // clave -> { ord, level }
+            records.forEach((r, n) => {
+                const v = r[j];
+                if (v === null || v === undefined || v === "" || nodes.has(String(v))) return;
+                nodes.set(String(v), { ord: records.sapOrder[n][j], level: records.sapLevel[n][j] });
+            });
+            const sorted = [...nodes.entries()].sort((a, b) => a[1].ord - b[1].ord);
+            const stack = [];
+            const pm = new Map();
+            sorted.forEach(([key, nd]) => {
+                while (stack.length && stack[stack.length - 1].level >= nd.level) stack.pop();
+                pm.set(key, stack.length ? stack[stack.length - 1].key : null);
+                stack.push({ key, level: nd.level });
+            });
+            parents.set(U(f.attrName), pm);
+        });
+        sapParents.set(String(q.reportId), parents);
+
         const nCols = q.plan.cols.length, nRows = q.plan.rows.length;
         const colIdx = q.plan.cols.map((_, i) => i);
         const rowIdx = q.plan.rows.map((_, i) => nCols + i);
@@ -551,8 +575,80 @@
         return bqJson(cols.map(c => c.name), rows);
     }
 
-    // Sangrías del último refresco de cada informe (ver execute)
+    // Sangrías y árboles del último refresco de cada informe (ver execute)
     const sapIndents = new Map();
+    const sapParents = new Map();
+
+    /**
+     * Contraer/expandir un eje con una jerarquía de SAP (equivalente SAP de
+     * filterAndCompactDracoAxis de commands.js, que saca el árbol de las
+     * columnas de nivel; aquí la jerarquía es UNA columna y el árbol sale del
+     * nivel y el orden de SAP). Devuelve null si el eje no tiene jerarquías de
+     * SAP (se usa entonces la función de siempre). Mismo resultado:
+     * { dict (renumerado 1..N), idMap (viejo -> nuevo), indicators (▾/▸) }.
+     * Las filas se quedan en el orden de SAP.
+     */
+    function filterAndCompactAxis(reportId, dict, count, collapsedSet, flags, fields) {
+        const trees = sapParents.get(String(reportId));
+        if (!trees || !trees.size || !fields) return null;
+        const clean = v => {
+            let t = String(v === null || v === undefined ? "" : v).trim();
+            if (t.length > 1 && t[0] === '"' && t[t.length - 1] === '"') t = t.slice(1, -1);
+            return t;
+        };
+        const isNull = v => String(v).toLowerCase().indexOf("null") === 0;
+        // Posiciones del eje que son la clave de una jerarquía de SAP
+        const hpos = [];
+        for (let k = 1; k <= count; k++) {
+            const f = fields[k];
+            const tree = f && trees.get(U(f.attr));
+            if (tree) hpos.push({ k, tree });
+        }
+        if (!hpos.length) return null;
+
+        // Clave de nodo con el mismo formato que dracoCollapseKey (posición § valores hasta ella),
+        // con el valor de la jerarquía cambiado por el del antepasado que toque
+        const nodeKey = (V, k, value) => {
+            const parts = [];
+            for (let i = 1; i < k; i++) parts.push(String(V[i]));
+            parts.push(String(value));
+            return k + "\u00A7" + parts.join("\u241F");
+        };
+        const ancestors = (tree, v) => {
+            const out = [];
+            let p = tree.get(clean(v)), guard = 0;
+            while (p !== null && p !== undefined && guard++ < 100) { out.push(p); p = tree.get(p); }
+            return out;
+        };
+
+        const items = [...dict.values()].map(V => ({ oldId: Number(V[0]), V })).sort((a, b) => a.oldId - b.oldId);
+        const parentKeys = new Set();
+        items.forEach(it => hpos.forEach(({ k, tree }) => {
+            if (isNull(it.V[k])) return;
+            ancestors(tree, it.V[k]).forEach(a => parentKeys.add(nodeKey(it.V, k, a)));
+        }));
+
+        const kept = items.filter(it => !hpos.some(({ k, tree }) =>
+            !isNull(it.V[k]) && ancestors(tree, it.V[k]).some(a => collapsedSet.has(nodeKey(it.V, k, a)))));
+
+        // Columna/fila física del campo en la posición k (ordinal de los campos de NIVEL=1)
+        const fieldAtPos = pos => { let n = 0; for (let i = 1; i <= pos; i++) if (Number(flags[i]) === 1) n++; return n; };
+
+        const dictOut = new Map(), idMap = new Map(), indicators = [];
+        kept.forEach((it, idx) => {
+            const newId = idx + 1;
+            idMap.set(it.oldId, newId);
+            const arr = it.V.slice();
+            arr[0] = newId;
+            dictOut.set(String(newId), arr);
+            hpos.forEach(({ k }) => {
+                if (isNull(it.V[k])) return;
+                const key = nodeKey(it.V, k, clean(it.V[k]));
+                if (parentKeys.has(key)) indicators.push({ newId, field: fieldAtPos(k), nodeKey: key, collapsed: collapsedSet.has(key) });
+            });
+        });
+        return { dict: dictOut, idMap, indicators };
+    }
     /** Sangría (nivel del nodo) de un valor de una jerarquía de SAP en el informe; null si no aplica */
     function indentFor(reportId, attr, rawValue) {
         const m = sapIndents.get(String(reportId));
@@ -585,5 +681,5 @@
         }
     }
 
-    window.DracoSapReport = { isActive, buildQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
+    window.DracoSapReport = { isActive, buildQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
 })();

@@ -10819,8 +10819,13 @@ async function jsonTo3MatricesCore(context, json, reportIdOverride) {
         }
     }
 
-    const rowsFilter = filterAndCompactDracoAxis(rowDict, totalDimFilas, dracoCollapseState.rows.collapsed, flagsFilas, { companion: planFilas.companionReal, subtotalsOnTop: reportProps.subtotalsOnTop, hierarchyNodesOnTop: reportProps.hierarchyNodesOnTop });
-    const colsFilter = filterAndCompactDracoAxis(colDict, totalDimCols, dracoCollapseState.cols.collapsed, flagsColumnas, { companion: planColumnas.companionReal, subtotalsOnTop: reportProps.subtotalsOnTop, hierarchyNodesOnTop: reportProps.hierarchyNodesOnTop });
+    // SAP: un eje con una jerarquía de SAP se contrae/expande con su propia función (árbol por nivel y orden de SAP)
+    const sapAxis = (dict, count, collapsed, flags, fields) => (window.DracoSapReport && window.DracoSapReport.filterAndCompactAxis)
+        ? window.DracoSapReport.filterAndCompactAxis(reportId, dict, count, collapsed, flags, fields) : null;
+    const rowsFilter = sapAxis(rowDict, totalDimFilas, dracoCollapseState.rows.collapsed, flagsFilas, planFilas.fieldsReal)
+        || filterAndCompactDracoAxis(rowDict, totalDimFilas, dracoCollapseState.rows.collapsed, flagsFilas, { companion: planFilas.companionReal, subtotalsOnTop: reportProps.subtotalsOnTop, hierarchyNodesOnTop: reportProps.hierarchyNodesOnTop });
+    const colsFilter = sapAxis(colDict, totalDimCols, dracoCollapseState.cols.collapsed, flagsColumnas, planColumnas.fieldsReal)
+        || filterAndCompactDracoAxis(colDict, totalDimCols, dracoCollapseState.cols.collapsed, flagsColumnas, { companion: planColumnas.companionReal, subtotalsOnTop: reportProps.subtotalsOnTop, hierarchyNodesOnTop: reportProps.hierarchyNodesOnTop });
 
     console.log("jsonTo3Matrices diagnóstico:", {
         totalCampos, filas,
