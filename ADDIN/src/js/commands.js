@@ -2581,6 +2581,10 @@ async function buildSQLFixed(context, editReportGrid, relGrid, measuresGrid, atr
         rows: sheetRows.length ? sheetRows : [Number(rowFallback)],
         cols: sheetCols.length ? sheetCols : [Number(colFallback)]
     };
+    // Modelo semántico de SAP: MDX con una tupla por línea (js/sapReport.js)
+    if (window.DracoSapReport && window.DracoSapReport.isActive()) {
+        return window.DracoSapReport.buildFixedQuery({ rowsDefs, colDefs, rowFallback, colFallback, measureName });
+    }
     const rowIdsArray = buildIdArray(atributesGrid, rowsDefs, "ROW_ID", rowFallback);
     const columnIdsArray = buildIdArray(atributesGrid, colDefs, "COLUMN_ID", colFallback);
 
@@ -3355,7 +3359,6 @@ async function jsonPaintValues(context, json, reportId) {
  * para adelantar las consultas en paralelo, actualizarTodosCore.
  */
 async function dracoBuildFixedSQL(reportId) {
-    if (window.DracoSapReport) window.DracoSapReport.assertDynamicOnly("fijo");
     let sql;
     await Excel.run(async (context) => {
         let tSub = performance.now(); // sub-marcas dentro de "Generando SQL"
@@ -3774,6 +3777,11 @@ async function buildSQLHybrid(context, editReportGrid, relGrid, measuresGrid, at
     };
 
     if (lines.length === 0) return { sql: null, plan };
+
+    // Modelo semántico de SAP: MDX con una tupla por línea estática (js/sapReport.js)
+    if (window.DracoSapReport && window.DracoSapReport.isActive()) {
+        return { sql: window.DracoSapReport.buildHybridQuery(plan, lines, defaultMeasure), plan };
+    }
 
     const TRUE_EXPR = "TRUE";
 
@@ -4561,7 +4569,6 @@ async function finishDracoFixedReport(context, reportId, editReportGrid) {
 
 /** SQL de un informe Híbrido: { built: {sql, plan}, grid } (ver dracoBuildFixedSQL). */
 async function dracoBuildHybridSQL(reportId) {
-    if (window.DracoSapReport) window.DracoSapReport.assertDynamicOnly("híbrido");
     let built, grid;
     await Excel.run(async (context) => {
         const editReportGrid = await getEditReportGrid(context, reportId);
