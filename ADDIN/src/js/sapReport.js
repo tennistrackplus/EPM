@@ -53,6 +53,14 @@
         return (model.fields || []).filter(f => f && f.type === "DIMENSION" && f.sap && f.sap.dim);
     }
 
+    // Dimensión de SAP por su nombre MDX ([…] de la característica o de la jerarquía)
+    function dimByUnam(model, unam) {
+        return dimFields(model).find(f => f.sap.dim === unam) || null;
+    }
+    const isHryDim = (model, unam) => { const f = dimByUnam(model, unam); return !!(f && f.sap.hierarchyOf); };
+    const baseChar = (model, unam) => { const f = dimByUnam(model, unam); return (f && f.sap.hierarchyOf) || unam; };
+    const normUnam = v => U(v).replace(/\s+/g, " ");
+
     function findDim(model, dimName) {
         return dimFields(model).find(f => U(f.name) === U(dimName)) || null;
     }
@@ -99,13 +107,19 @@
             const attr = findAttr(dim, attrName);
             if (!attr) throw new Error(`SAP: el campo «${attrName}» no es un atributo de «${f.Dimension}».`);
             if (attrKind(attr) === "prop") throw new Error(`SAP: el atributo «${attr.alias || attr.name}» todavía no se puede usar en informes (solo clave y texto).`);
-            return { axis, dim: dim.sap.dim, kind: attrKind(attr), desc: f.Sort === "DESC" };
+            return { axis, dim: dim.sap.dim, kind: attrKind(attr), desc: f.Sort === "DESC", sapOrder: !!dim.sap.hierarchyOf };
         };
         const cols = (ReportState.Columns || []).map(f => axisField(f, "C"));
         const rows = (ReportState.Rows || []).map(f => axisField(f, "R"));
 
         const dims = [];
         [...cols, ...rows].forEach(a => { if (!dims.includes(a.dim)) dims.push(a.dim); });
+        const bases = new Map();
+        dims.forEach(d => {
+            const b = baseChar(model, d);
+            if (bases.has(b)) throw new Error("SAP: no se puede poner en el mismo informe una característica y su jerarquía (o dos jerarquías de la misma característica).");
+            bases.set(b, d);
+        });
 
         const measures = (ReportState.Measures || []).map(m => {
             const u = measureUnam(model, m.Name);
@@ -169,7 +183,7 @@
         const slicer = [];
 
         const setFor = (dim) => {
-            let set = dim + ".[LEVEL01].MEMBERS";
+            let set = isHryDim(model, dim) ? dim + ".MEMBERS" : dim + ".[LEVEL01].MEMBERS";
             plan.filters.filter(f => f.dim === dim).forEach(f => {
                 const inc = filterKeys(f, f.include, captionMaps);
                 const exc = filterKeys(f, f.exclude, captionMaps);
@@ -270,8 +284,21 @@
     }
 
     // Texto (en mayúsculas) -> [claves] de una característica
+    // Miembros de una dimensión: de una característica, por /members; de una
+    // jerarquía de SAP, todos sus nodos con una MDX (.MEMBERS), en el orden de SAP.
+    async function listMembers(connId, model, dim) {
+        if (!isHryDim(model, dim)) return S4.members(connId, model.sap.query, dim, 50000);
+        const mdx = "SELECT\n  {" + firstMeasure(model) + "} ON COLUMNS,\n  " + dim + ".MEMBERS\n    DIMENSION PROPERTIES MEMBER_CAPTION ON ROWS"
+            + "\nFROM [" + ((model.sap && model.sap.cube) || "") + "]" + sapVariablesClause((model.sap && model.sap.variables) || []);
+        const res = await S4.runMdx(connId, mdx);
+        const ax = (res.axes || []).find(a => Number(a.axis) === 1);
+        return ((ax && ax.tuples) || []).slice().sort((a, b) => a.ordinal - b.ordinal)
+            .map(t => (t.members || [])[0]).filter(Boolean)
+            .map(m => ({ mem_unam: m.uniqueName || m.unique_name || "", mem_cap: m.caption || "" }));
+    }
+
     async function captionMap(connId, model, dim) {
-        const members = await S4.members(connId, model.sap.query, dim, 50000);
+        const members = await listMembers(connId, model, dim);
         const map = new Map();
         (members || []).forEach(m => {
             const cap = U(m.mem_cap || m.mem_caption || "");
@@ -305,12 +332,15 @@
 
     function denseRank(records, idxs, fields) {
         if (!fields.length) return records.map(() => 1);
-        const keyOfRec = r => idxs.map(i => r[i]);
+        // Jerarquías de SAP: en el orden en que SAP devuelve los nodos (padre y debajo sus hijos)
+        const ord = records.sapOrder;
+        const keyAt = (r, n) => idxs.map((i, j) => (fields[j].sapOrder && ord) ? ord[n][i] : r[i]);
         const uniq = [];
         const seen = new Map();
-        records.forEach(r => {
-            const k = JSON.stringify(keyOfRec(r));
-            if (!seen.has(k)) { seen.set(k, uniq.length); uniq.push(keyOfRec(r)); }
+        const keys = records.map((r, n) => keyAt(r, n));
+        keys.forEach(kv => {
+            const k = JSON.stringify(kv);
+            if (!seen.has(k)) { seen.set(k, uniq.length); uniq.push(kv); }
         });
         const order = uniq.map((v, i) => i).sort((x, y) => {
             for (let j = 0; j < fields.length; j++) {
@@ -321,7 +351,7 @@
         });
         const rank = new Map();
         order.forEach((u, pos) => rank.set(JSON.stringify(uniq[u]), pos + 1));
-        return records.map(r => rank.get(JSON.stringify(keyOfRec(r))));
+        return keys.map(kv => rank.get(JSON.stringify(kv)));
     }
 
     function toRecords(result, plan) {
@@ -350,7 +380,7 @@
             const D = U(dim);
             let m = members.find(x => x && U(x.dimension) === D);
             if (m) return m;
-            m = members.find(x => x && U(x.uniqueName || x.unique_name).startsWith(D + "."));
+            m = members.find(x => x && normUnam(x.uniqueName || x.unique_name).startsWith(normUnam(dim) + "."));
             if (m) return m;
             const pos = plan.dims.findIndex(d => U(d) === D);
             return (pos >= 0 && members.length === plan.dims.length) ? members[pos] : null;
@@ -361,8 +391,16 @@
         }
 
         const records = [];
+        const orders = [];          // por registro: posición en SAP del miembro de cada campo del eje
+        const firstPos = new Map(); // dim|nombre único -> primera posición en el eje
         rowTuples.forEach((t, ri) => {
             const members = t.members || [];
+            orders.push(axisFields.map(f => {
+                const m = memberFor(members, f.dim);
+                const k = f.dim + "|" + (m ? (m.uniqueName || m.unique_name || m.caption || "") : "");
+                if (!firstPos.has(k)) firstPos.set(k, ri);
+                return firstPos.get(k);
+            }));
             const rec = axisFields.map(f => {
                 const m = memberFor(members, f.dim);
                 if (!m) return "";
@@ -380,6 +418,7 @@
             }
             records.push(rec);
         });
+        records.sapOrder = orders;
         return records;
     }
 
@@ -458,7 +497,7 @@
         if (dims.length !== 1) throw new Error("SAP: solo se pueden listar valores de una característica a la vez.");
 
         const connId = await ensureSession(a.model);
-        const members = await S4.members(connId, a.model.sap.query, dims[0], 50000);
+        const members = await listMembers(connId, a.model, dims[0]);
         const seen = new Set();
         const rows = [];
         (members || []).forEach(mb => {
@@ -468,8 +507,23 @@
             seen.add(k);
             rows.push(r);
         });
-        rows.sort((x, y) => cmpValues(x[0], y[0]));
+        if (!isHryDim(a.model, dims[0])) rows.sort((x, y) => cmpValues(x[0], y[0]));   // jerarquía: orden de SAP
         return bqJson(cols.map(c => c.name), rows);
+    }
+
+    /** «DIM|ATRIBUTO» que el taskpane no lista en un modelo de SAP (los atributos de texto) */
+    function hiddenAttributes(modelName) {
+        try {
+            const sms = window.SemanticModelStore;
+            const name = modelName || (sms && sms.getActiveModelName && sms.getActiveModelName());
+            const model = name ? sms.getModel(name) : null;
+            if (!model || model.source !== "sap") return null;
+            const out = new Set();
+            dimFields(model).forEach(f => (f.attributes || []).forEach(a => {
+                if (attrKind(a) === "text") out.add(U(f.name) + "|" + U(a.name));
+            }));
+            return out;
+        } catch (e) { return null; }
     }
 
     /** Informes fijos / híbridos: aún no (se avisa claro en vez de lanzar SQL contra SAP) */
@@ -479,5 +533,5 @@
         }
     }
 
-    window.DracoSapReport = { isActive, buildQuery, execute, maybeMemberQuery, assertDynamicOnly, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
+    window.DracoSapReport = { isActive, buildQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
 })();
