@@ -361,6 +361,10 @@ async function executeSQLBigQuery(sql) {
     if (typeof Provider !== "undefined" && Provider.isDatabricks && Provider.isDatabricks()) {
         return await DBX.runQueryRaw(sql);
     }
+    // Snowflake (pasarela): mismo formato de texto que BigQuery.
+    if (typeof Provider !== "undefined" && Provider.isSnowflake && Provider.isSnowflake()) {
+        return await SF.runQueryRaw(sql);
+    }
 
     // BigQuery
     const token = BQ.getToken();

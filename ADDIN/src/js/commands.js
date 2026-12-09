@@ -33,7 +33,7 @@ Office.onReady(() => {
  * El picker (memberPicker.html) también manda sus logs aquí por mensaje.
  * Para desactivarlo: DRACO_LOG_ENABLED = false.
  * ========================================================================== */
-const DRACO_BUILD = "2026-11-20-lista-esquemas";
+const DRACO_BUILD = "2026-11-26-snowflake";
 const DRACO_LOG_ENABLED = true;
 const DRACO_LOG_SHEET = "EDIT_REPORT";
 const DRACO_LOG_COL = "AA";
@@ -1454,11 +1454,11 @@ function attachDracoCalcs() {
     collect(ReportState.Rows, "Rows");
 }
 
-// Literal de texto SQL según motor (BigQuery y Databricks escapan con \, el resto
-// duplicando la comilla).
+// Literal de texto SQL según motor (BigQuery, Databricks y Snowflake escapan con \,
+// el resto duplicando la comilla).
 function dracoSqlString(v) {
     const t = String(v);
-    if (Provider.key && (Provider.key() === "bigquery" || Provider.key() === "databricks")) {
+    if (Provider.key && (Provider.key() === "bigquery" || Provider.key() === "databricks" || Provider.key() === "snowflake")) {
         return "'" + t.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
     }
     return "'" + t.replace(/'/g, "''") + "'";
@@ -1471,7 +1471,8 @@ function dracoSqlString(v) {
  * invertida. BigQuery mantiene el comportamiento anterior.
  */
 function dracoQuoteLiteral(v) {
-    if (Provider.isDatabricks && Provider.isDatabricks()) return dracoSqlString(v);
+    // Snowflake: la barra invertida también es carácter de escape en sus literales.
+    if (Provider.isDatabricks && (Provider.isDatabricks() || (Provider.isSnowflake && Provider.isSnowflake()))) return dracoSqlString(v);
     return "'" + String(v).replace(/'/g, "''") + "'";
 }
 
@@ -2830,6 +2831,11 @@ async function dracoExecuteSQLInner(sql, billingProjectId) {
         return await DBX.runQueryRaw(sql);
     }
 
+    // Snowflake: a través de su pasarela, mismo formato de texto (ver SF.runQueryRaw).
+    if (Provider.isSnowflake && Provider.isSnowflake()) {
+        return await SF.runQueryRaw(sql);
+    }
+
     // BigQuery
     const token = BQ.getToken();
 
@@ -3490,20 +3496,20 @@ async function actualizarInformeFixedCore(reportIdOverride) {
  * @param {Office.AddinCommands.Event} event
  */
 /**
- * Escribe el mensaje de un error en EDIT_REPORT!X1, para diagnosticar
- * fallos que antes solo quedaban en la consola (F12) y dejaban la celda
- * en blanco sin más pista de qué había pasado ni por qué no se llegó a
- * hacer la llamada al proveedor de datos.
+ * Escribe el mensaje de un error en EDIT_REPORT!Y1 (la celda del JSON de
+ * resultados, que con error no tiene nada), para diagnosticar fallos que
+ * antes solo quedaban en la consola (F12). X1 NO se toca: así se conserva
+ * la SQL que ha fallado (antes el error la sobrescribía).
  */
 async function surfaceErrorToSheet(error) {
     try {
         await Excel.run(async (context) => {
             const editReportSheet = context.workbook.worksheets.getItem("EDIT_REPORT");
-            editReportSheet.getRange("X1").values = [[draco_debugCell("ERROR: " + (error && error.message ? error.message : String(error)))]];
+            editReportSheet.getRange("Y1").values = [[draco_debugCell("ERROR: " + (error && error.message ? error.message : String(error)))]];
             await context.sync();
         });
     } catch (e2) {
-        console.error("Además, no se ha podido escribir el error en EDIT_REPORT!X1:", e2);
+        console.error("Además, no se ha podido escribir el error en EDIT_REPORT!Y1:", e2);
     }
 }
 
@@ -13523,8 +13529,8 @@ function dracoPlanningSqlLiteralForDimValue(value, dataType) {
     }
 
     // Databricks: dos comillas seguidas son dos literales concatenados, no
-    // una comilla escapada; allí se escapa con barra invertida.
-    if (Provider.isDatabricks && Provider.isDatabricks()) return dracoSqlString(value);
+    // una comilla escapada; allí se escapa con barra invertida (Snowflake igual).
+    if (Provider.isDatabricks && (Provider.isDatabricks() || (Provider.isSnowflake && Provider.isSnowflake()))) return dracoSqlString(value);
     return "'" + String(value).replace(/'/g, "''") + "'";
 }
 

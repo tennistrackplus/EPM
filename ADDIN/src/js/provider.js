@@ -3,19 +3,21 @@
  * EPM ADD-IN — CAPA DE ABSTRACCIÓN DE PROVEEDOR
  * ============================================================
  * El resto del add-in habla con "Provider", nunca directamente con un
- * motor concreto. Motores: BigQuery (BQ, bigquery.js) y Databricks (DBX,
- * databricks.js, a través de la pasarela del cliente).
+ * motor concreto. Motores: BigQuery (BQ, bigquery.js), Databricks (DBX,
+ * databricks.js) y Snowflake (SF, snowflake.js), estos dos a través de la
+ * pasarela del cliente.
  *
  * Jerarquía de metadatos (3 niveles en los dos motores):
  *   BigQuery:   proyecto > dataset > tabla   -> `p.d.t`
  *   Databricks: catálogo > esquema > tabla   -> `c`.`s`.`t`
+ *   Snowflake:  base de datos > esquema > tabla -> BD.ESQ.TABLA
  *
  * El motor activo es el de la conexión activa (Connections). En los
  * diálogos, que pueden no compartir localStorage con el panel, se usa el
  * que les pasó el panel al compartir la sesión (draco_session_provider).
  */
 const Provider = {
-    KNOWN: ["bigquery", "databricks"],
+    KNOWN: ["bigquery", "databricks", "snowflake"],
 
     key() {
         try {
@@ -39,20 +41,26 @@ const Provider = {
     isDatabricks() {
         return this.key() === "databricks";
     },
-    /** Módulo de sesión del motor activo (misma interfaz en BQ y DBX). */
+    isSnowflake() {
+        return this.key() === "snowflake";
+    },
+    /** Módulo de sesión del motor activo (misma interfaz en BQ, DBX y SF). */
     session() {
+        if (this.isSnowflake() && window.SF) return window.SF;
         return this.isDatabricks() && window.DBX ? window.DBX : window.BQ;
     },
     label() {
+        if (this.isSnowflake()) return "Snowflake";
         return this.isDatabricks() ? "Databricks" : "BigQuery";
     },
     /** Etiqueta del primer nivel de la jerarquía de metadatos */
     level1Label() {
+        if (this.isSnowflake()) return "base de datos";
         return this.isDatabricks() ? "catálogo" : "proyecto";
     },
     /** Etiqueta del segundo nivel */
     level2Label() {
-        return this.isDatabricks() ? "esquema" : "dataset";
+        return (this.isDatabricks() || this.isSnowflake()) ? "esquema" : "dataset";
     },
 
     isConnected() {
@@ -68,10 +76,11 @@ const Provider = {
     /** ¿Puede escribir (planificación)? En Databricks lo decide Unity Catalog. */
     canWrite() {
         if (this.isDatabricks()) return true;
+        if (this.isSnowflake()) return false;   // planificación en Snowflake: pendiente
         return !(window.BQ && typeof BQ.canWriteBigQuery === "function") || BQ.canWriteBigQuery();
     },
 
-    // Los dos motores escapan los literales de texto con barra invertida.
+    // Los tres motores admiten escapar los literales de texto con barra invertida.
     esc(v) {
         return BQ.esc(v);
     },
@@ -84,6 +93,12 @@ const Provider = {
     qualify(c1, c2, table) {
         if (this.isDatabricks()) {
             const q = (x) => "`" + String(x).replace(/`/g, "``") + "`";
+            return q(c1) + "." + q(c2) + "." + q(table);
+        }
+        if (this.isSnowflake()) {
+            // Sin comillas si es un identificador simple (Snowflake lo resuelve en
+            // mayúsculas, como se crean normalmente); con comillas si no.
+            const q = (x) => /^[A-Za-z_][A-Za-z0-9_$]*$/.test(String(x)) ? String(x) : '"' + String(x).replace(/"/g, '""') + '"';
             return q(c1) + "." + q(c2) + "." + q(table);
         }
         return `\`${c1}.${c2}.${table}\``;
@@ -106,6 +121,7 @@ const Provider = {
     /** Array literal de enteros: [1, 2] en BigQuery, array(1, 2) en Databricks. */
     arrayLiteral(items) {
         const list = (items || []).join(", ");
+        if (this.isSnowflake()) return "ARRAY_CONSTRUCT(" + list + ")";
         return this.isDatabricks() ? "array(" + list + ")" : "[" + list + "]";
     },
 
@@ -116,6 +132,12 @@ const Provider = {
      * Devuelve las líneas SIN sangría inicial (el llamante la añade).
      */
     idArrayLines(pairs, idFieldName, CRLF) {
+        if (this.isSnowflake()) {
+            // Snowflake: ARRAY_CONSTRUCT_COMPACT descarta los NULL
+            return "ARRAY_CONSTRUCT_COMPACT(" + CRLF
+                + pairs.map(p => "    IFF(" + p.cond + ", " + p.id + ", NULL)").join("," + CRLF) + CRLF
+                + ")";
+        }
         if (this.isDatabricks()) {
             return "array_compact(array(" + CRLF
                 + pairs.map(p => "    CASE WHEN (" + p.cond + ") THEN " + p.id + " END").join("," + CRLF) + CRLF
@@ -137,6 +159,16 @@ const Provider = {
      */
     explodeFrom(source, items, sep) {
         const s = sep === undefined ? " " : sep;
+        if (this.isSnowflake()) {
+            // Snowflake: LATERAL FLATTEN devuelve el elemento en VALUE (VARIANT);
+            // se envuelve en una subconsulta para que el alias sea una columna
+            // entera, igual que con UNNEST en BigQuery.
+            const m = String(source).match(/^(\s*FROM\s+)(\S+)\s*$/i);
+            if (!m) throw new Error("explodeFrom: origen no admitido en Snowflake: " + source);
+            const sel = items.map((it, i) => "DRC_X" + i + ".VALUE::INTEGER AS " + it.alias).join(", ");
+            const fl = items.map((it, i) => ", LATERAL FLATTEN(input => DRC_T." + it.array + ") DRC_X" + i).join("");
+            return m[1] + "(" + s + "SELECT DRC_T.*, " + sel + s + "FROM " + m[2] + " DRC_T" + fl + s + ") DRC_F";
+        }
         if (this.isDatabricks()) {
             return source + items.map((it, i) => s + "LATERAL VIEW explode(" + it.array + ") DRC_X" + i + " AS " + it.alias).join("");
         }
@@ -152,6 +184,7 @@ const Provider = {
     },
 
     async _runQuery(sql, level1Id) {
+        if (this.isSnowflake()) return SF.runQuerySql(sql);
         if (this.isDatabricks()) return DBX.runQuerySql(sql);
         // El "proyecto" usado para lanzar el job de BigQuery es el proyecto
         // de facturación si se indicó uno al crear la conexión; las tablas
@@ -166,6 +199,9 @@ const Provider = {
     // -----------------------------------------------------------
     /** Nivel 1: proyectos / catálogos. Devuelve [{id, label}] */
     async listLevel1() {
+        if (this.isSnowflake()) {
+            return (await SF.listDatabases()).map(id => ({ id, label: id }));
+        }
         if (this.isDatabricks()) {
             return (await DBX.listCatalogs()).map(id => ({ id, label: id }));
         }
@@ -178,6 +214,9 @@ const Provider = {
 
     /** Nivel 2: datasets / esquemas */
     async listLevel2(level1Id) {
+        if (this.isSnowflake()) {
+            return (await SF.listSchemas(level1Id)).map(id => ({ id, label: id }));
+        }
         if (this.isDatabricks()) {
             return (await DBX.listSchemas(level1Id)).map(id => ({ id, label: id }));
         }
@@ -190,6 +229,9 @@ const Provider = {
 
     /** Tablas */
     async listTables(level1Id, level2Id) {
+        if (this.isSnowflake()) {
+            return (await SF.listTables(level1Id, level2Id)).map(id => ({ id, label: id }));
+        }
         if (this.isDatabricks()) {
             return (await DBX.listTables(level1Id, level2Id)).map(id => ({ id, label: id }));
         }
@@ -202,6 +244,7 @@ const Provider = {
 
     /** Campos de una tabla: [{name, type}] con el tipo ya normalizado */
     async getTableFields(level1Id, level2Id, tableId) {
+        if (this.isSnowflake()) return SF.getTableFields(level1Id, level2Id, tableId);
         if (this.isDatabricks()) return DBX.getTableFields(level1Id, level2Id, tableId);
         return BQ.getTableFields(level1Id, level2Id, tableId);
     }

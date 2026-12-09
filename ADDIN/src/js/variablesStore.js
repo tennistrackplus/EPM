@@ -140,8 +140,8 @@
          */
         resolveSql(sql, provider) {
             if (typeof sql !== "string" || sql.indexOf("$") === -1) return sql;
-            // BigQuery y Databricks escapan con barra invertida dentro de los literales.
-            const bq = provider === "bigquery" || provider === "databricks";
+            // BigQuery, Databricks y Snowflake escapan con barra invertida dentro de los literales.
+            const bq = provider === "bigquery" || provider === "databricks" || provider === "snowflake";
             const escIn = (s) => bq ? String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'") : String(s).replace(/'/g, "''");
             const missing = new Set();
             const valueOf = (name) => {

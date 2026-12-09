@@ -32,6 +32,19 @@ const DracoConfig = {
     // Necesita permiso CREATE TABLE en el esquema y la pasarela sin READ_ONLY.
     databricksPublishMetricView: true,
 
+    // ---------------------------------------------------------
+    // Snowflake (vía SNOWFLAKE-GATEWAY). OAuth con cliente PÚBLICO + PKCE.
+    // snowflakeClientId: client ID por defecto (tu SECURITY INTEGRATION de
+    // pruebas); cada conexión puede indicar el del cliente. No es secreto.
+    // ---------------------------------------------------------
+    snowflakeClientId: "m6fB0orhRaDGx6UBtpOKQWxXlKQ=",
+    snowflakeScopes: "refresh_token",
+    // Token de acceso programático (PAT) de Snowflake. SOLO PRUEBAS.
+    allowSnowflakePat: true,
+    rememberSnowflakePatDays: 30,
+    // Máximo de filas que se traen de Snowflake en un informe.
+    snowflakeMaxResultRows: 500000,
+
     // Precio on-demand de BigQuery por TiB facturado (USD) para estimar el
     // coste de cada consulta en el Diagnóstico. 6,25 es el precio de lista
     // en EE. UU.; en otras regiones varía. Con reservas/editions el coste

@@ -115,12 +115,16 @@ const BQ = {
                 // localStorage del panel para saber qué motor usar.
                 const dbx = (window.Provider && Provider.isDatabricks && Provider.isDatabricks() && window.DBX)
                     ? DBX.exportForDialog() : null;
+                // Igual con Snowflake (SF)
+                const sf = (!dbx && window.Provider && Provider.isSnowflake && Provider.isSnowflake() && window.SF)
+                    ? SF.exportForDialog() : null;
                 dialog.messageChild(JSON.stringify({
                     type: this.TOKEN_RESPONSE_MESSAGE_TYPE,
                     token: token || null,
                     expires: expires || null,
-                    provider: dbx ? "databricks" : "bigquery",
-                    dbx: dbx
+                    provider: dbx ? "databricks" : (sf ? "snowflake" : "bigquery"),
+                    dbx: dbx,
+                    sf: sf
                 }));
                 return true;
             }
@@ -163,6 +167,8 @@ const BQ = {
                             }
                             if (msg.provider === "databricks" && msg.dbx && window.DBX) {
                                 DBX.importFromDialog(msg.dbx);
+                            } else if (msg.provider === "snowflake" && msg.sf && window.SF) {
+                                SF.importFromDialog(msg.sf);
                             } else if (msg.provider === "bigquery") {
                                 try { sessionStorage.setItem("draco_session_provider", "bigquery"); } catch (e) { /* sin acceso */ }
                             }

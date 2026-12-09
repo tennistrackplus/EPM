@@ -8,7 +8,7 @@
  *    (proyecto de facturación y repositorio de modelos semánticos).
  *    Al guardar, se crea la conexión y se lanza el login.
  *
- * Proveedor soportado: BigQuery, a través de la capa Provider.
+ * Proveedores: BigQuery, Databricks y Snowflake, a través de la capa Provider.
  */
 const LoginApp = {
     view: "list",              // "list" | "create"
@@ -23,7 +23,11 @@ const LoginApp = {
         bigquery: "assets/bigquery.svg",
         // Logotipo oficial si se deja en assets/databricks.svg (descargado de
         // la página de marca de Databricks); si falta, icono genérico embebido.
-        databricks: "assets/databricks.svg"
+        databricks: "assets/databricks.svg",
+        // Logotipo oficial si se deja en assets/snowflake.svg; si falta, genérico.
+        snowflake: "assets/snowflake.svg",
+        // SAP S/4HANA: icono genérico propio (js/s4.js, conexión aparte)
+        sap: "assets/sap-s4.svg"
     },
 
     // Icono genérico de origen de datos EMBEBIDO: no depende de que el
@@ -40,6 +44,14 @@ const LoginApp = {
             const act = Connections.getActive();
             if (act && act.provider === "databricks") DBX.setGateway((act.config || {}).gatewayUrl || "");
             DBX.resume().finally(() => this.renderList());
+        }
+        if (window.SF) {
+            // Conexión activa de Snowflake: se renueva sola con el refresh token cifrado
+            const act = Connections.getActive();
+            if (act && act.provider === "snowflake") {
+                SF.setConfig(act.config || {});
+                SF.resume().finally(() => this.renderList());
+            }
         }
         this.bindStaticEvents();
         this.renderList();
@@ -116,6 +128,21 @@ const LoginApp = {
             }
         }
 
+        // Snowflake: igual, el PAT solo existe en pruebas
+        const sfMode = document.getElementById("sfAuthMode");
+        if (sfMode && window.SF) {
+            if (!SF.patAllowed()) {
+                const opt = sfMode.querySelector('option[value="pat"]');
+                if (opt) opt.remove();
+                sfMode.value = "oauth";
+            }
+            sfMode.addEventListener("change", () => this.toggleAuthModeFields());
+            if (!SF.canRememberPat()) {
+                const row = document.getElementById("sfPatRememberRow");
+                if (row) row.style.display = "none";
+            }
+        }
+
         // Selector de origen de datos dentro de la vista "crear"
         document.querySelectorAll("#viewCreate .connector-card").forEach(card => {
             card.addEventListener("click", () => {
@@ -175,8 +202,12 @@ const LoginApp = {
         }
 
         container.innerHTML = connections.map(conn => {
-            const isActive = conn.id === activeId;
-            const isConnectedNow = isActive && Provider.key() === conn.provider && Provider.isConnected();
+            const isSap = conn.provider === "sap";
+            // SAP no es la conexión activa: convive con ella (sesión propia en js/s4.js)
+            const isActive = !isSap && conn.id === activeId;
+            const isConnectedNow = isSap
+                ? !!(window.S4 && S4.isConnected(conn.id))
+                : isActive && Provider.key() === conn.provider && Provider.isConnected();
             const icon = this.PROVIDER_ICONS[conn.provider] || "";
             const subtitle = this.buildSubtitle(conn);
 
@@ -232,6 +263,16 @@ const LoginApp = {
             const mode = cfg.authMode === "pat" ? " · token personal (pruebas)" : "";
             return host ? `${label} · ${host}${mode}` : label + mode;
         }
+        if (conn.provider === "sap") {
+            let host = "";
+            try { host = new URL(cfg.serviceUrl).host; } catch (e) { /* URL no válida */ }
+            const who = (window.S4 && S4.sessionInfo(conn.id)) ? " · " + (S4.sessionInfo(conn.id).user || "") : "";
+            return `${label} · ${host || "?"}${cfg.client ? " · mandante " + cfg.client : ""}${who}`;
+        }
+        if (conn.provider === "snowflake") {
+            const mode = cfg.authMode === "pat" ? " · token personal (pruebas)" : "";
+            return `${label} · ${cfg.account || "?"}${cfg.warehouse ? " · " + cfg.warehouse : ""}${mode}`;
+        }
         return label;
     },
 
@@ -246,9 +287,15 @@ const LoginApp = {
         if (btn.dataset.confirm === "1") {
             const gone = Connections.getById(id);
             if (gone && gone.provider === "databricks" && window.DBX) DBX.forgetPat((gone.config || {}).gatewayUrl);
+            if (gone && gone.provider === "sap" && window.S4) S4.logout(gone.id);
+            if (gone && gone.provider === "snowflake" && window.SF) {
+                SF.forgetSecret("rt", (gone.config || {}).account);
+                SF.forgetSecret("pat", (gone.config || {}).account);
+            }
             Connections.remove(id);
             this.showAlert("Conexión eliminada.");
             this.renderList();
+            if (window.SapPanel) SapPanel.updateEntryButton();
             return;
         }
         btn.dataset.confirm = "1";
@@ -265,6 +312,12 @@ const LoginApp = {
     async connectExisting(id) {
         const conn = Connections.getById(id);
         if (!conn) return;
+
+        // SAP: sesión propia, sin tocar la conexión activa del resto del add-in
+        if (conn.provider === "sap") {
+            await this.connectSap(conn);
+            return;
+        }
 
         Connections.setActiveId(conn.id);
         Provider.setKey(conn.provider);
@@ -314,10 +367,52 @@ const LoginApp = {
                     return;
                 }
                 this.startDatabricksAuth(conn);
+            } else if (conn.provider === "snowflake") {
+                const cfgError = SF.validateConfig(conn.config);
+                if (cfgError) {
+                    this.showAlert(cfgError + " Edita la conexión (✎).", true);
+                    return;
+                }
+                if (SF.normalizeConfig(conn.config).authMode === "pat") {
+                    if (await SF.restoreRememberedPat(conn.config)) {
+                        this.pendingConnectionId = null;
+                        this.showAlert("Conectado a Snowflake con el token recordado.");
+                        this.renderList({ skipValidate: true });
+                        return;
+                    }
+                    this.showAlert("Esta conexión usa un token personal de pruebas: vuelve a introducirlo.");
+                    this.openCreateView(conn.id);
+                    return;
+                }
+                await this.startSnowflakeAuth(conn);
             }
         } catch (err) {
             console.error("Error al conectar:", err);
             this.showAlert("Error al conectar: " + err.message, true);
+        }
+    },
+
+    /** SAP: pide usuario y contraseña (js/sapPanel.js) y valida con /ping */
+    async connectSap(conn) {
+        if (!window.S4 || !window.SapLogin) {
+            this.showAlert("El conector SAP no está cargado.", true);
+            return;
+        }
+        const cfgError = S4.validateConfig(conn.config);
+        if (cfgError) {
+            this.showAlert(cfgError + " Edita la conexión (✎).", true);
+            return;
+        }
+        if (S4.isConnected(conn.id)) {
+            this.showAlert(`Ya tienes sesión de SAP en «${conn.name}».`);
+            return;
+        }
+        const ok = await SapLogin.prompt(conn.id);
+        this.renderList({ skipValidate: true });
+        if (ok) {
+            const info = S4.sessionInfo(conn.id) || {};
+            this.showAlert(`Conectado a SAP como ${info.user || ""} (mandante ${info.client || "?"}, sistema ${info.system || "?"}).`);
+            if (window.SapPanel) SapPanel.updateEntryButton();
         }
     },
 
@@ -334,11 +429,19 @@ const LoginApp = {
         const conn = Connections.getById(id);
         if (!conn) return;
 
+        if (conn.provider === "sap") {
+            if (window.S4) S4.logout(conn.id);
+            this.showAlert(`Sesión de SAP cerrada para «${conn.name}».`);
+            this.renderList();
+            return;
+        }
         if (conn.provider === "databricks") {
             if (window.DBX) {
                 DBX.forgetPat((conn.config || {}).gatewayUrl);   // cerrar sesión = olvidar el token recordado
                 DBX.fullLogout();
             }
+        } else if (conn.provider === "snowflake") {
+            if (window.SF) SF.fullLogout();   // olvida también el refresh token y el PAT recordado
         } else {
             GoogleAuth.logout();
         }
@@ -355,6 +458,8 @@ const LoginApp = {
             BQ.setSemanticRepo(cfg.semanticRepo || { type: "", url: "" });
         } else if (conn.provider === "databricks" && window.DBX) {
             DBX.setGateway(cfg.gatewayUrl || "");
+        } else if (conn.provider === "snowflake" && window.SF) {
+            SF.setConfig(cfg);
         }
     },
 
@@ -381,6 +486,16 @@ const LoginApp = {
             document.getElementById("dbxPat").value = "";
             document.getElementById("dbxPat").placeholder = "Token personal de Databricks (dapi...)";
         }
+        const sfMode = document.getElementById("sfAuthMode");
+        if (sfMode) {
+            sfMode.value = "oauth";
+            ["sfGatewayUrl", "sfAccount", "sfWarehouse", "sfRole", "sfDatabase", "sfClientId", "sfPat"]
+                .forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
+            document.getElementById("sfPat").placeholder = "Token de acceso programático de Snowflake";
+        }
+        ["sapServiceUrl", "sapClient", "sapLanguage"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
+        const sapLocal = document.getElementById("sapLocalNetwork");
+        if (sapLocal) sapLocal.checked = false;
         document.querySelectorAll("#viewCreate .connector-card").forEach(c => c.classList.remove("selected"));
 
         const title = document.getElementById("createTitle");
@@ -412,6 +527,24 @@ const LoginApp = {
                 document.getElementById("dbxPat").placeholder = remembered
                     ? "Token recordado en este equipo (déjalo vacío para seguir usándolo)"
                     : "Token personal de Databricks (dapi...)";
+            } else if (conn.provider === "sap" && window.S4) {
+                const c = S4.normalizeConfig(cfg);
+                document.getElementById("sapServiceUrl").value = c.serviceUrl;
+                document.getElementById("sapClient").value = c.client;
+                document.getElementById("sapLanguage").value = c.language;
+                document.getElementById("sapLocalNetwork").checked = c.localNetwork;
+            } else if (conn.provider === "snowflake" && sfMode) {
+                const c = SF.normalizeConfig(cfg);
+                sfMode.value = c.authMode;
+                document.getElementById("sfGatewayUrl").value = c.gatewayUrl;
+                document.getElementById("sfAccount").value = c.account;
+                document.getElementById("sfWarehouse").value = c.warehouse;
+                document.getElementById("sfRole").value = c.role;
+                document.getElementById("sfDatabase").value = c.database;
+                document.getElementById("sfClientId").value = c.oauthClientId;
+                document.getElementById("sfPat").placeholder = SF.hasRememberedPat(c.account)
+                    ? "Token recordado en este equipo (déjalo vacío para seguir usándolo)"
+                    : "Token de acceso programático de Snowflake";
             }
 
             const card = document.querySelector(`#viewCreate .connector-card[data-provider="${conn.provider}"]`);
@@ -431,12 +564,22 @@ const LoginApp = {
         document.getElementById("bqAuthBackendFields").style.display = backend ? "" : "none";
         const dbxMode = document.getElementById("dbxAuthMode");
         if (dbxMode) document.getElementById("dbxPatFields").style.display = dbxMode.value === "pat" ? "" : "none";
+        const sfMode = document.getElementById("sfAuthMode");
+        if (sfMode) {
+            const pat = sfMode.value === "pat";
+            document.getElementById("sfPatFields").style.display = pat ? "" : "none";
+            document.getElementById("sfOAuthFields").style.display = pat ? "none" : "";
+        }
     },
 
     toggleProviderPanels() {
         document.getElementById("bigqueryConfigPanel").classList.toggle("visible", this.selectedProvider === "bigquery");
         const dbxPanel = document.getElementById("databricksConfigPanel");
         if (dbxPanel) dbxPanel.classList.toggle("visible", this.selectedProvider === "databricks");
+        const sfPanel = document.getElementById("snowflakeConfigPanel");
+        if (sfPanel) sfPanel.classList.toggle("visible", this.selectedProvider === "snowflake");
+        const sapPanel = document.getElementById("sapConfigPanel");
+        if (sapPanel) sapPanel.classList.toggle("visible", this.selectedProvider === "sap");
         this.toggleAuthModeFields();
     },
 
@@ -475,17 +618,47 @@ const LoginApp = {
                 gatewayUrl: DBX.normalizeGateway(document.getElementById("dbxGatewayUrl").value)
             };
         }
+        if (this.selectedProvider === "sap") {
+            // Usuario y contraseña NO se guardan en la conexión (se piden al conectar).
+            return S4.normalizeConfig({
+                serviceUrl: document.getElementById("sapServiceUrl").value,
+                client: document.getElementById("sapClient").value,
+                language: document.getElementById("sapLanguage").value,
+                localNetwork: document.getElementById("sapLocalNetwork").checked
+            });
+        }
+        if (this.selectedProvider === "snowflake") {
+            // El token (OAuth o PAT) NO se guarda en la conexión.
+            const v = (id) => document.getElementById(id).value;
+            return SF.normalizeConfig({
+                authMode: v("sfAuthMode"),
+                gatewayUrl: v("sfGatewayUrl"),
+                account: v("sfAccount"),
+                warehouse: v("sfWarehouse"),
+                role: v("sfRole"),
+                database: v("sfDatabase"),
+                oauthClientId: v("sfClientId")
+            });
+        }
         return {};
     },
 
     validateConfig(provider, config) {
         if (provider === "bigquery") return GoogleAuth.validateConfig(config);
+        if (provider === "sap") return window.S4 ? S4.validateConfig(config) : "El conector SAP no está cargado.";
         if (provider === "databricks") {
             const err = DBX.validateConfig(config);
             if (err) return err;
             if (DBX.normalizeConfig(config).authMode === "pat" && !document.getElementById("dbxPat").value.trim()
                 && !DBX.hasRememberedPat(DBX.normalizeConfig(config).gatewayUrl)) {
                 return "Pega el token personal de Databricks (dapi...).";
+            }
+        }
+        if (provider === "snowflake") {
+            const err = SF.validateConfig(config);
+            if (err) return err;
+            if (config.authMode === "pat" && !document.getElementById("sfPat").value.trim() && !SF.hasRememberedPat(config.account)) {
+                return "Pega el token de acceso programático (PAT) de Snowflake.";
             }
         }
         return null;
@@ -515,6 +688,15 @@ const LoginApp = {
         // PAT de Git: solo en la sesión (auditoría F-06)
         if (this.selectedProvider === "bigquery") {
             GitSession.set(conn.id, document.getElementById("bqRepoToken").value);
+        }
+
+        // SAP: no pasa a ser la conexión activa; se pide usuario/contraseña
+        if (conn.provider === "sap") {
+            if (window.S4) S4.logout(conn.id);   // config cambiada: sesión nueva
+            this.switchView("list");
+            if (window.SapPanel) SapPanel.updateEntryButton();
+            await this.connectSap(conn);
+            return;
         }
 
         Connections.setActiveId(conn.id);
@@ -555,6 +737,29 @@ const LoginApp = {
                     this.switchView("list");
                 } else {
                     this.startDatabricksAuth(conn);
+                }
+            } else if (conn.provider === "snowflake") {
+                if (conn.config.authMode === "pat") {
+                    const patEl = document.getElementById("sfPat");
+                    const pat = patEl.value.trim();
+                    const remEl = document.getElementById("sfPatRemember");
+                    const remember = !!(remEl && remEl.checked && SF.canRememberPat());
+                    let msg;
+                    if (pat) {
+                        SF.connectWithPat(conn.config, pat);
+                        if (remember && await SF.rememberPat(conn.config.account, pat)) msg = "Conectado a Snowflake. Token recordado en este equipo (cifrado).";
+                        else { SF.forgetSecret("pat", conn.config.account); msg = "Conectado a Snowflake con token personal (solo pruebas)."; }
+                    } else if (await SF.restoreRememberedPat(conn.config)) {
+                        msg = "Conectado a Snowflake con el token recordado.";
+                    } else {
+                        throw new Error("Pega el token de acceso programático (PAT) de Snowflake.");
+                    }
+                    patEl.value = "";
+                    this.pendingConnectionId = null;
+                    this.showAlert(msg);
+                    this.switchView("list");
+                } else {
+                    await this.startSnowflakeAuth(conn);
                 }
             }
         } catch (err) {
@@ -619,6 +824,20 @@ const LoginApp = {
         this.openAuthWindow(authUrl);
     },
 
+    /** Inicia sesión en Snowflake: login de Snowflake en el diálogo; el canje del código va por la pasarela. */
+    async startSnowflakeAuth(conn) {
+        if (window.location.protocol === "file:") {
+            this.showAlert("Error: no se puede ejecutar desde un archivo local (file://). Usa Live Server o un servidor HTTP.", true);
+            return;
+        }
+        const redirectUri = new URL("auth-callback-snowflake.html", window.location.href).href;
+        const authUrl = await SF.buildLoginUrl((conn && conn.config) || {}, redirectUri);
+        // El diálogo de Office abre primero una página de draco-epm.es que
+        // redirige a la de Snowflake (cada cliente tiene su dominio de cuenta).
+        const start = new URL("auth-start-snowflake.html", window.location.href).href;
+        this.openAuthWindow(start + "#" + encodeURIComponent(authUrl));
+    },
+
     /**
      * Listener para recibir mensajes cuando se ejecuta fuera del entorno de Office (navegador estándar)
      */
@@ -649,7 +868,22 @@ const LoginApp = {
         try {
             const response = JSON.parse(messageString);
 
-            if (response.provider === "databricks") {
+            if (response.provider === "snowflake") {
+                // Cerrar el diálogo ya: el canje del código tarda un poco
+                if (this.authDialog) { this.authDialog.close(); this.authDialog = null; }
+                if (await SF.acceptResponse(response)) {
+                    Provider.setKey("snowflake");
+                    if (typeof TaskPaneApp !== "undefined" && typeof TaskPaneApp.applyPlanningGateUI === "function") {
+                        TaskPaneApp.applyPlanningGateUI();
+                    } else if (window.DracoPlanningGate) {
+                        DracoPlanningGate.syncRibbon();
+                    }
+                    this.showAlert("¡Conexión con Snowflake establecida con éxito!");
+                    this.switchView("list");
+                } else {
+                    this.showAlert("Error de autenticación con Snowflake: " + (response.error || "Desconocido"), true);
+                }
+            } else if (response.provider === "databricks") {
                 if (DBX.acceptResponse(response)) {
                     Provider.setKey("databricks");
                     if (typeof TaskPaneApp !== "undefined" && typeof TaskPaneApp.applyPlanningGateUI === "function") {

@@ -66,6 +66,40 @@
                         return;
                     }
 
+                    // Pestaña SAP del diálogo: estado de sesión, login y búsqueda
+                    // de queries con la sesión de SAP de este runtime (js/s4.js).
+                    if (payload && payload.sapRequest) {
+                        let reply;
+                        try {
+                            reply = { sapResponse: payload.sapRequest, result: await sapOp(payload.op, payload.args || {}) };
+                        } catch (err) {
+                            reply = { sapResponse: payload.sapRequest, error: (err && err.message) || String(err) };
+                        }
+                        try { dialog.messageChild(JSON.stringify(reply)); } catch (e) { console.error("No se pudo responder al diálogo:", e); }
+                        return;
+                    }
+
+                    // Abrir una query de SAP: se lee aquí (metadatos + valores por
+                    // defecto) y se guarda en SapStore, NUNCA en SemanticModelStore.
+                    if (payload && payload.sapOpen && payload.modelName) {
+                        try {
+                            if (!window.S4 || !window.SapStore) throw new Error("El conector SAP no está disponible en este panel.");
+                            const o = payload.sapOpen;
+                            const model = await window.S4.readQueryModel(String(o.connectionId || ""), String(o.query || ""));
+                            model.description = String(o.description || "");
+                            await window.SapStore.saveModel(payload.modelName, model);
+                        } catch (err) {
+                            console.error("No se pudo abrir la query de SAP:", err);
+                            try { dialog.messageChild(JSON.stringify({ error: (err && err.message) || String(err) })); } catch (e2) { dialog.close(); }
+                            return;
+                        }
+                        dialog.close();
+                        if (typeof window.dracoOnSapModelOpened === "function") {
+                            try { await window.dracoOnSapModelOpened(payload.modelName); } catch (uiErr) { console.error("Query SAP abierta, pero falló el refresco del panel:", uiErr); }
+                        }
+                        return;
+                    }
+
                     // Abrir una Metric View creada por Draco: se lee aquí su
                     // modelo (propiedad draco.model) y se guarda como cualquier
                     // otro modelo importado.
@@ -128,6 +162,26 @@
             }
         );
 
+    }
+
+    /** Operaciones de la pestaña SAP del diálogo (ver openSemanticModelDialog.js). */
+    async function sapOp(op, args) {
+        if (!window.S4) throw new Error("El conector SAP no está disponible: abre el panel de Draco.");
+        const connectionId = String(args.connectionId || "");
+        if (!window.S4.getConnection(connectionId)) throw new Error("La conexión SAP no existe.");
+        if (op === "status") {
+            const info = window.S4.sessionInfo(connectionId);
+            return { connected: !!info, user: info ? info.user : "" };
+        }
+        if (op === "login") {
+            const info = await window.S4.login(connectionId, String(args.user || ""), String(args.password || ""));
+            if (window.LoginApp && typeof window.LoginApp.renderList === "function") {
+                try { window.LoginApp.renderList({ skipValidate: true }); } catch (e) { /* sin lista */ }
+            }
+            return { connected: true, user: info && info.user };
+        }
+        if (op === "queries") return await window.S4.listQueries(connectionId, String(args.search || ""));
+        throw new Error("Operación no válida.");
     }
 
     /** Listados para la pestaña Databricks del diálogo (solo nombres). */

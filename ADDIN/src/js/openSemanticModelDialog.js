@@ -35,6 +35,120 @@ function dbxAsk(op, args) {
     });
 }
 
+// Peticiones de la pestaña SAP: las hace el panel con su sesión de SAP
+// (js/s4.js en LkmlOpenBridge). La contraseña solo pasa por aquí al iniciar
+// sesión y no se guarda en el diálogo.
+let sapSeq = 0;
+const sapPending = new Map();
+function sapAsk(op, args) {
+    return new Promise((resolve, reject) => {
+        const id = ++sapSeq;
+        const timer = setTimeout(() => { sapPending.delete(id); reject(new Error("SAP no ha respondido a tiempo.")); }, 180000);
+        sapPending.set(id, { resolve, reject, timer });
+        Office.context.ui.messageParent(JSON.stringify({ sapRequest: id, op, args: args || {} }));
+    });
+}
+
+function sapConnections() {
+    try {
+        return (typeof Connections !== "undefined" && Connections.list)
+            ? Connections.list().filter(c => c.provider === "sap") : [];
+    } catch (e) { return []; }
+}
+
+function sapListHint(text) {
+    const list = document.getElementById("sapQueryList");
+    list.classList.add("is-empty");
+    list.innerHTML = `<span class="lkml-empty-hint">${draco_escapeHtml(text)}</span>`;
+    if (lkmlSelection && lkmlSelection.source === "sap") { lkmlSelection = null; updateLkmlConfirmButtonState(); }
+}
+
+async function sapCheckStatus() {
+    const connectionId = document.getElementById("sapConnSelect").value;
+    document.getElementById("sapLoginBox").style.display = "none";
+    document.getElementById("sapSearchBox").style.display = "none";
+    if (!connectionId) { sapListHint("Elige una conexión SAP."); return; }
+    sapListHint("Comprobando sesión de SAP…");
+    try {
+        const st = await sapAsk("status", { connectionId });
+        if (st && st.connected) {
+            document.getElementById("sapSearchBox").style.display = "";
+            sapListHint("Busca una query por su nombre técnico, su vista CDS o parte de su descripción.");
+            document.getElementById("sapSearch").focus();
+        } else {
+            document.getElementById("sapLoginBox").style.display = "";
+            sapListHint("Inicia sesión en SAP para ver las queries.");
+            document.getElementById(document.getElementById("sapDlgUser").value ? "sapDlgPwd" : "sapDlgUser").focus();
+        }
+    } catch (err) {
+        sapListHint(err.message || "No se ha podido comprobar la sesión de SAP.");
+    }
+}
+
+async function sapLogin() {
+    const connectionId = document.getElementById("sapConnSelect").value;
+    const userEl = document.getElementById("sapDlgUser");
+    const pwdEl = document.getElementById("sapDlgPwd");
+    const btn = document.getElementById("sapDlgLoginBtn");
+    if (!connectionId || !userEl.value.trim() || !pwdEl.value) { showToast("Indica usuario y contraseña de SAP.", "error"); return; }
+    btn.disabled = true; btn.textContent = "Conectando…";
+    try {
+        await sapAsk("login", { connectionId, user: userEl.value.trim(), password: pwdEl.value });
+        pwdEl.value = "";
+        showToast("Conectado a SAP.");
+        await sapCheckStatus();
+    } catch (err) {
+        pwdEl.value = "";   // no se reintenta con la misma contraseña (bloqueo de usuario en SAP)
+        showToast(err.message || "No se ha podido iniciar sesión en SAP.", "error", 8000);
+    } finally {
+        btn.disabled = false; btn.textContent = "Conectar";
+    }
+}
+
+async function sapSearch() {
+    const connectionId = document.getElementById("sapConnSelect").value;
+    if (!connectionId) return;
+    const search = document.getElementById("sapSearch").value.trim();
+    sapListHint("Buscando queries…");
+    try {
+        const queries = await sapAsk("queries", { connectionId, search });
+        if (!queries || !queries.length) { sapListHint("No hay queries que coincidan."); return; }
+        const list = document.getElementById("sapQueryList");
+        list.classList.remove("is-empty");
+        list.innerHTML = "";
+        queries.forEach(q => {
+            const generated = !!q.infoprovider;
+            const text = q.query + (q.description ? " — " + q.description : "") + (generated ? "" : "  (sin generar: ejecútala una vez en RSRT)");
+            const row = dbxRow(generated ? "📊" : "⚠", text, (r) => {
+                if (!generated) { showToast("Esta query no está generada todavía: ejecútala una vez en RSRT y vuelve a buscar.", "error", 7000); return; }
+                list.querySelectorAll(".lkml-server-item.selected").forEach(el => el.classList.remove("selected"));
+                r.classList.add("selected");
+                lkmlSelection = { source: "sap", connectionId, query: q.query, description: q.description || "" };
+                prefillModelName(q.query + (q.description ? " - " + q.description : ""));
+                updateLkmlConfirmButtonState();
+            });
+            list.appendChild(row);
+        });
+    } catch (err) {
+        sapListHint(err.message || "Error al buscar queries.");
+        if (/sesión/i.test(err.message || "")) sapCheckStatus();
+    }
+}
+
+function initSapTab() {
+    const conns = sapConnections();
+    if (!conns.length) return;
+    document.getElementById("lkmlTabSap").style.display = "";
+    const sel = document.getElementById("sapConnSelect");
+    sel.innerHTML = conns.map(c => `<option value="${draco_escapeHtml(c.id)}">${draco_escapeHtml(c.name)}</option>`).join("");
+    sel.addEventListener("change", sapCheckStatus);
+    document.getElementById("lkmlTabSap").addEventListener("click", () => { setLkmlActiveTab("sap"); sapCheckStatus(); });
+    document.getElementById("sapDlgLoginBtn").addEventListener("click", sapLogin);
+    document.getElementById("sapDlgPwd").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sapLogin(); } });
+    document.getElementById("sapSearchBtn").addEventListener("click", sapSearch);
+    document.getElementById("sapSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sapSearch(); } });
+}
+
 function isDatabricksActive() {
     const active = (typeof Connections !== "undefined" && Connections.getActive) ? Connections.getActive() : null;
     return !!(active && active.provider === "databricks");
@@ -182,6 +296,9 @@ function setLkmlActiveTab(tabId) {
     document.getElementById("lkmlPanelServer").classList.toggle("active", tabId === "server");
     document.getElementById("lkmlPanelLocal").classList.toggle("active", tabId === "local");
     document.getElementById("lkmlPanelDbx").classList.toggle("active", tabId === "dbx");
+    const sapTab = document.getElementById("lkmlTabSap"), sapPanel = document.getElementById("lkmlPanelSap");
+    if (sapTab) sapTab.classList.toggle("active", tabId === "sap");
+    if (sapPanel) sapPanel.classList.toggle("active", tabId === "sap");
     // La selección es de la pestaña en la que se hizo
     if (lkmlSelection && lkmlSelection.source !== tabId) lkmlSelection = null;
     updateLkmlConfirmButtonState();
@@ -410,6 +527,15 @@ function initEvents() {
             return;
         }
 
+        // Query de SAP: quien abrió el diálogo la lee con su sesión de SAP y
+        // la guarda en SapStore (no en los modelos semánticos).
+        if (lkmlSelection.source === "sap") {
+            setImporting(true, "Leyendo query de SAP…");
+            Office.context.ui.messageParent(JSON.stringify({ modelName,
+                sapOpen: { connectionId: lkmlSelection.connectionId, query: lkmlSelection.query, description: lkmlSelection.description } }));
+            return;
+        }
+
         // Metric View creada por Draco: quien abrió el diálogo lee su modelo
         // (propiedad draco.model) y lo guarda; aquí solo se elige.
         if (lkmlSelection.source === "dbx") {
@@ -493,6 +619,15 @@ function initEvents() {
             return;
         }
 
+        // Respuesta a una petición de la pestaña SAP
+        if (payload && payload.sapResponse && sapPending.has(payload.sapResponse)) {
+            const p = sapPending.get(payload.sapResponse);
+            sapPending.delete(payload.sapResponse);
+            clearTimeout(p.timer);
+            if (payload.error) p.reject(new Error(payload.error)); else p.resolve(payload.result);
+            return;
+        }
+
         // Aviso informativo (p. ej. campos que no se han podido traer): el diálogo sigue
         if (payload && payload.info) { showToast(payload.info, "success", 7000); return; }
 
@@ -521,6 +656,14 @@ Office.onReady(async () => {
     }
     populateLkmlConnectionSelect();
     updateLkmlServerList();
+    // Conexiones SAP guardadas: pestaña SAP (queries de S/4HANA)
+    initSapTab();
+    // Sin repositorio ni Databricks, pero con SAP: se abre directamente en SAP
+    if (!isDatabricksActive() && sapConnections().length
+        && document.getElementById("lkmlServerConnection").disabled) {
+        setLkmlActiveTab("sap");
+        sapCheckStatus();
+    }
     updateLkmlConfirmButtonState();
 });
 

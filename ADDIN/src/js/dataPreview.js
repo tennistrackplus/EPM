@@ -106,7 +106,7 @@ async function bootDataPreview() {
     }
     // Se pide la sesión si falta la de cualquiera de los motores: la respuesta
     // dice además cuál está activo en el panel (BigQuery o Databricks).
-    if (window.BQ && (!BQ.isConnected() || (window.DBX && !DBX.isConnected()))) {
+    if (window.BQ && (!BQ.isConnected() || (window.DBX && !DBX.isConnected()) || (window.SF && !SF.isConnected()))) {
         await BQ.requestSessionFromOpener();
     }
     await runDataPreview();
