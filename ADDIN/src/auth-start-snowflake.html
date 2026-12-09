@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="referrer" content="no-referrer">
+    <title>EPM Data Studio · Inicio de sesión Snowflake</title>
+    <!--
+        El diálogo de Office solo puede abrir al principio una página del
+        dominio del add-in (draco-epm.es). Esta página recibe la URL de login
+        de Snowflake en el fragmento (#, no llega a ningún servidor), comprueba
+        que es la página OAuth de una cuenta de Snowflake y redirige a ella.
+        Así no hace falta añadir el dominio de cada cliente al manifest.
+    -->
+    <link rel="stylesheet" href="css/theme.css">
+    <style>
+        body { display: flex; align-items: center; justify-content: center; height: 100vh; font-family: sans-serif; }
+        p { color: var(--text-muted, #686868); }
+    </style>
+</head>
+<body>
+    <p id="msg">Abriendo el inicio de sesión de Snowflake…</p>
+    <script>
+        (function () {
+            var raw = "";
+            try { raw = decodeURIComponent(window.location.hash.slice(1)); } catch (e) { raw = ""; }
+            try { history.replaceState(null, "", window.location.pathname); } catch (e) { /* noop */ }
+            var u = null;
+            try { u = new URL(raw); } catch (e) { u = null; }
+            var ok = u && u.protocol === "https:"
+                && /^[a-z0-9-]+(\.[a-z0-9-]+)*\.snowflakecomputing\.com$/i.test(u.hostname)
+                && u.pathname === "/oauth/authorize";
+            if (ok) {
+                window.location.replace(u.href);
+            } else {
+                document.getElementById("msg").textContent = "Dirección de inicio de sesión no válida.";
+            }
+        })();
+    </script>
+</body>
+</html>

@@ -2135,6 +2135,77 @@
                                 </div>
                                 <span class="hint">Las consultas se ejecutan con tu usuario: Unity Catalog decide qué catálogos, esquemas y tablas ves.</span>
                             </div>
+                            <div class="connector-card" data-provider="snowflake">
+                                <div class="connector-info">
+                                    <div class="connector-icon">
+                                        <img src="assets/snowflake.svg" alt="Snowflake" onerror="this.onerror=null;this.src='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCIgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4Ij48ZyBmaWxsPSJub25lIiBzdHJva2U9IiM0Mjg1RjQiIHN0cm9rZS13aWR0aD0iMyI+PGVsbGlwc2UgY3g9IjI0IiBjeT0iMTEiIHJ4PSIxNSIgcnk9IjUuNSIvPjxwYXRoIGQ9Ik05IDExdjI2YzAgMyA2LjcgNS41IDE1IDUuNVMzOSA0MCAzOSAzN1YxMSIvPjxwYXRoIGQ9Ik05IDIwYzAgMyA2LjcgNS41IDE1IDUuNVMzOSAyMyAzOSAyME05IDI4LjVjMCAzIDYuNyA1LjUgMTUgNS41czE1LTIuNSAxNS01LjUiLz48L2c+PC9zdmc+Cg=='">
+                                    </div>
+                                    <div class="connector-details">
+                                        <h3>Snowflake</h3>
+                                        <span>Warehouse · SQL API</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="provider-config-panel" id="snowflakeConfigPanel">
+                                <label for="sfGatewayUrl" style="margin-top:10px;">Pasarela de Snowflake</label>
+                                <input type="text" id="sfGatewayUrl" placeholder="https://draco-snowflake-gateway.xxx.workers.dev" autocomplete="off">
+                                <span class="hint">URL del servicio SNOWFLAKE-GATEWAY. Snowflake no admite llamadas directas desde el navegador: en producción la pasarela va en la infraestructura del cliente, sin pasar por servidores de Stratesys.</span>
+
+                                <label for="sfAccount" style="margin-top:10px;">Cuenta de Snowflake</label>
+                                <input type="text" id="sfAccount" placeholder="MIORG-MICUENTA" autocomplete="off">
+                                <label for="sfWarehouse" style="margin-top:10px;">Warehouse</label>
+                                <input type="text" id="sfWarehouse" placeholder="COMPUTE_WH" autocomplete="off">
+                                <label for="sfRole" style="margin-top:10px;">Rol (opcional)</label>
+                                <input type="text" id="sfRole" placeholder="DRACO_READER" autocomplete="off">
+                                <label for="sfDatabase" style="margin-top:10px;">Base de datos por defecto (opcional)</label>
+                                <input type="text" id="sfDatabase" placeholder="DRACO" autocomplete="off">
+
+                                <label for="sfAuthMode" style="margin-top:10px;">Autenticación</label>
+                                <select id="sfAuthMode">
+                                    <option value="oauth">Inicio de sesión de Snowflake (recomendado)</option>
+                                    <option value="pat">Token personal (solo pruebas)</option>
+                                </select>
+                                <div id="sfOAuthFields">
+                                    <input type="text" id="sfClientId" style="margin-top:6px;" placeholder="Client ID de OAuth (vacío = el de Draco por defecto)" autocomplete="off">
+                                    <span class="hint">Client ID de la SECURITY INTEGRATION de OAuth del cliente (cliente público con PKCE). No es un secreto.</span>
+                                </div>
+                                <div id="sfPatFields" style="display:none;">
+                                    <input type="password" id="sfPat" style="margin-top:6px;" placeholder="Token de acceso programático de Snowflake" autocomplete="off">
+                                    <label id="sfPatRememberRow" style="display:flex;align-items:center;gap:6px;margin-top:6px;font-weight:normal;">
+                                        <input type="checkbox" id="sfPatRemember" checked style="width:auto;margin:0;"> Recordar en este equipo
+                                    </label>
+                                    <span class="hint">Solo para pruebas. Si marcas «Recordar», se guarda cifrado en este equipo (clave del navegador no exportable) hasta que cierres sesión, borres la conexión o Snowflake lo rechace.</span>
+                                </div>
+                                <span class="hint">Las consultas se ejecutan con tu usuario y rol: Snowflake decide qué bases de datos, esquemas y tablas ves.</span>
+                            </div>
+                        </div>
+
+                        <!-- SAP S/4HANA (servicio SICF ZCL_DRACO_BW_SERVICE) -->
+                        <div class="connector-item">
+                            <div class="connector-card" data-provider="sap">
+                                <div class="connector-info">
+                                    <div class="connector-icon">
+                                        <img src="assets/sap-s4.svg" alt="SAP">
+                                    </div>
+                                    <div class="connector-details">
+                                        <h3>SAP S/4HANA</h3>
+                                        <span>Queries (embedded BW / CDS) · MDX</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="provider-config-panel" id="sapConfigPanel">
+                                <label for="sapServiceUrl" style="margin-top:10px;">URL del servicio</label>
+                                <input type="text" id="sapServiceUrl" placeholder="https://s4host:44300/sap/zdraco/bw" autocomplete="off">
+                                <span class="hint">Nodo SICF con la clase ZCL_DRACO_BW_SERVICE. Tiene que ser https.</span>
+                                <label for="sapClient" style="margin-top:10px;">Mandante</label>
+                                <input type="text" id="sapClient" placeholder="100" maxlength="3" autocomplete="off">
+                                <label for="sapLanguage" style="margin-top:10px;">Idioma</label>
+                                <input type="text" id="sapLanguage" placeholder="ES" maxlength="2" autocomplete="off">
+                                <label style="display:flex;align-items:center;gap:6px;margin-top:10px;font-weight:normal;">
+                                    <input type="checkbox" id="sapLocalNetwork" style="width:auto;margin:0;"> SAP está en la red interna (acceso a red local)
+                                </label>
+                                <span class="hint">Usuario y contraseña de SAP se piden al conectar y solo se guardan en memoria mientras Excel esté abierto. Las consultas se ejecutan con tu usuario: tus autorizaciones de SAP deciden qué ves. Esta conexión no cambia la conexión activa de BigQuery/Databricks/Snowflake.</span>
+                            </div>
                         </div>
 
                     </div>
@@ -2162,6 +2233,7 @@
             <div class="card-header">
                 <span class="card-title">Modelo semántico</span>
                 <div class="model-manager-actions">
+                    <button type="button" class="icon-btn" id="btnGoSapView" title="Queries de SAP S/4HANA" style="display:none;width:auto;padding:0 8px;">SAP</button>
                     <button type="button" class="icon-btn" id="btnOpenLkmlModel" title="Abrir modelo semántico desde LookML (.lkml)" style="display:none;">📂 Abrir</button>
                     <button type="button" class="icon-btn" id="btnSaveLkmlModel" title="Guardar modelo semántico como LookML (.lkml)" style="display:none;">📤 LookML</button>
                     <button type="button" class="btn-generate" id="btnGenerateModel" title="Guardar modelo semántico en Excel">💾 Guardar</button>
@@ -2388,22 +2460,83 @@
     
     </div>
 
+    <!-- ============================================================
+         VISTA SAP (js/sapPanel.js): queries de S/4HANA. Separada del
+         modelo semántico y de los informes de BigQuery/Databricks/Snowflake.
+         ============================================================ -->
+    <div id="view-sap" class="epm-page-view" data-no-i18n>
+    <div class="page-content" style="overflow:auto;">
+
+        <div id="sapToast" style="display:none;padding:8px 10px;border-radius:6px;font-size:12px;margin-bottom:8px;"></div>
+
+        <div class="card compact">
+            <div class="card-header">
+                <span class="card-title">Query SAP</span>
+                <div class="model-manager-actions">
+                    <button type="button" class="icon-btn" id="sapBtnBack" title="Volver al modelo semántico">←</button>
+                    <button type="button" class="icon-btn" id="sapBtnOpenQuery" title="Abrir query de SAP" style="width:auto;padding:0 8px;">📂 Abrir</button>
+                    <button type="button" class="icon-btn danger" id="sapBtnDeleteModel" title="Quitar la query">🗑</button>
+                </div>
+            </div>
+            <select id="sapModelSelect"><option value="">— Ninguna query abierta —</option></select>
+            <div id="sapEmptyHint" style="font-size:12px;color:var(--text-muted);margin-top:8px;">Pulsa «📂 Abrir» y elige una query en la pestaña SAP.</div>
+        </div>
+
+        <div id="sapModelBody" style="display:none;">
+            <div class="card compact">
+                <div id="sapModelInfo" style="font-size:12px;line-height:1.5;"></div>
+            </div>
+
+            <div class="card compact">
+                <div class="card-header"><span class="card-title">Variables (valores por defecto · solo lectura)</span></div>
+                <table id="sapVarsTable" style="width:100%;border-collapse:collapse;font-size:12px;"></table>
+                <div style="font-size:11px;color:var(--text-muted);margin-top:6px;">* obligatoria. Los valores salen de la query y de los parámetros globales de tu usuario, como en RSRT. Se guardan con el informe y no se pueden cambiar (por ahora).</div>
+            </div>
+
+            <div class="card compact">
+                <div class="card-header"><span class="card-title">Diseño del informe</span></div>
+                <label style="font-size:12px;font-weight:600;display:block;">Filas</label>
+                <select id="sapRowDim1" style="display:block;"></select>
+                <select id="sapRowDim2" style="margin-top:4px;display:block;"></select>
+                <label style="font-size:12px;font-weight:600;margin-top:8px;display:block;">Columnas</label>
+                <select id="sapColDim"></select>
+                <label style="font-size:12px;font-weight:600;margin-top:8px;display:block;">Ratios</label>
+                <div id="sapMeasures" style="display:flex;flex-direction:column;gap:3px;max-height:160px;overflow:auto;"></div>
+                <div style="display:flex;gap:6px;margin-top:10px;">
+                    <button type="button" class="btn-generate" id="sapBtnCreateReport" style="flex:1;">Crear informe en hoja nueva</button>
+                    <button type="button" class="icon-btn" id="sapBtnShowMdx" title="Ver la MDX" style="width:auto;padding:0 8px;">MDX</button>
+                </div>
+                <pre id="sapMdxPreview" style="display:none;font-size:11px;white-space:pre-wrap;background:var(--surface-muted,#f5f5f5);padding:6px;border-radius:4px;margin-top:6px;"></pre>
+            </div>
+        </div>
+
+        <div class="card compact">
+            <div class="card-header"><span class="card-title">Informes SAP de este libro</span></div>
+            <div id="sapReportsList"></div>
+        </div>
+
+    </div>
+    </div>
+
     <script src="js/config.js?v=20261120mv"></script>
     <script src="js/bigquery.js?v=20261108dbx"></script>
     <script src="js/databricks.js?v=20261120mv2"></script>
+    <script src="js/snowflake.js?v=20261126sf"></script>
     <script src="js/google-auth.js?v=20261029j"></script>
     <script src="js/gcsExport.js?v=20261029j"></script>
     <script src="js/gcsSaveBridge.js?v=20261108d"></script>
     <script src="js/provider.js?v=20261109diag"></script>
     <script src="js/queryJournal.js?v=20261120b"></script>
-    <script src="js/connections.js?v=20261108dbx"></script>
+    <script src="js/connections.js?v=20261209sap"></script>
+    <script src="js/s4.js?v=20261209sap"></script>
+    <script src="js/sapStore.js?v=20261209sap"></script>
     <script src="js/gitSession.js?v=20261029j"></script>
     <script src="js/semanticModelStore.js?v=20261110fast"></script>
     <script src="js/lkmlSaveBridge.js?v=20261108d"></script>
     <script src="js/vendor/js-yaml.min.js?v=4.3.2"></script>
     <script src="js/metricViewExport.js?v=20261120b"></script>
     <script src="js/metricViewStore.js?v=20261120b"></script>
-    <script src="js/lkmlOpenBridge.js?v=20261120mv2"></script>
+    <script src="js/lkmlOpenBridge.js?v=20261209sap"></script>
     <script src="js/reportStore.js?v=20261120hier"></script>
     <script src="js/filterRangeStore.js"></script>
     <script src="js/excelService.js?v=20261120desc"></script>
@@ -2419,8 +2552,9 @@
     <!-- Funciones personalizadas DRACO.EPM_VALUE / DRACO.EPM_FORMULA (runtime compartido) -->
     <script src="js/functions.js?v=20261029j"></script>
     <script src="js/calcEditor.js?v=20261109diag"></script>
-    <script src="js/login.js?v=20261120ico"></script>
+    <script src="js/login.js?v=20261209sap"></script>
     <script src="js/semantic_model.js?v=20261120mv"></script>
+    <script src="js/sapPanel.js?v=20261209sap"></script>
 
     <script>
         // Conmutador entre las 3 vistas de nivel superior (fusionadas aquí

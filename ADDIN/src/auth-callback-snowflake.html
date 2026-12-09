@@ -68,6 +68,8 @@
             const error = params.get("error");
             const code = params.get("code");
             const state = params.get("state");
+            // Se limpia la URL para que el código no quede en el historial.
+            try { history.replaceState(null, "", window.location.pathname); } catch (e) { /* noop */ }
 
             let payload = null;
 
@@ -82,7 +84,8 @@
                 payload = JSON.stringify({
                     status: "error",
                     provider: "snowflake",
-                    error: params.get("error_description") || error
+                    error: params.get("error_description") || error,
+                    state: state
                 });
             }
 
