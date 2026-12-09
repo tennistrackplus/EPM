@@ -53,12 +53,23 @@
         return (model.fields || []).filter(f => f && f.type === "DIMENSION" && f.sap && f.sap.dim);
     }
 
-    // Dimensión de SAP por su nombre MDX ([…] de la característica o de la jerarquía)
-    function dimByUnam(model, unam) {
-        return dimFields(model).find(f => f.sap.dim === unam) || null;
+    // Jerarquía de SAP por su nombre MDX ([CARACT(30) JERARQUÍA]) -> característica a la que pertenece
+    function hryOwner(model, unam) {
+        for (const f of dimFields(model)) {
+            if ((f.attributes || []).some(a => a.sap && a.sap.hry === unam)) return f.sap.dim;
+        }
+        return null;
     }
-    const isHryDim = (model, unam) => { const f = dimByUnam(model, unam); return !!(f && f.sap.hierarchyOf); };
-    const baseChar = (model, unam) => { const f = dimByUnam(model, unam); return (f && f.sap.hierarchyOf) || unam; };
+    const isHryDim = (model, unam) => !!hryOwner(model, unam);
+    const baseChar = (model, unam) => hryOwner(model, unam) || unam;
+
+    // Campo del informe -> { dim (nombre MDX), kind (key|text|prop), sapOrder }.
+    // Las jerarquías de SAP se consultan como una dimensión más: su nombre MDX y clave/texto.
+    function sapTarget(dimField, attr) {
+        const k = attrKind(attr);
+        if (k === "hry" || k === "hrytxt") return { dim: attr.sap.hry, kind: k === "hry" ? "key" : "text", sapOrder: true };
+        return { dim: dimField.sap.dim, kind: k, sapOrder: false };
+    }
     const normUnam = v => U(v).replace(/\s+/g, " ");
 
     function findDim(model, dimName) {
@@ -107,7 +118,8 @@
             const attr = findAttr(dim, attrName);
             if (!attr) throw new Error(`SAP: el campo «${attrName}» no es un atributo de «${f.Dimension}».`);
             if (attrKind(attr) === "prop") throw new Error(`SAP: el atributo «${attr.alias || attr.name}» todavía no se puede usar en informes (solo clave y texto).`);
-            return { axis, dim: dim.sap.dim, kind: attrKind(attr), desc: f.Sort === "DESC", sapOrder: !!dim.sap.hierarchyOf };
+            const t = sapTarget(dim, attr);
+            return { axis, dim: t.dim, kind: t.kind, desc: f.Sort === "DESC", sapOrder: t.sapOrder };
         };
         const cols = (ReportState.Columns || []).map(f => axisField(f, "C"));
         const rows = (ReportState.Rows || []).map(f => axisField(f, "R"));
@@ -132,9 +144,15 @@
             if (!f || String(f.Value || "").trim() === "") return;
             const dim = findDim(model, f.Dimension);
             if (!dim) return;
-            const attr = findAttr(dim, f.AttributeName);
-            if (!attr) throw new Error(`SAP: no se puede filtrar por «${f.AttributeName}» (jerarquías de Draco no disponibles en SAP).`);
-            const kind = attrKind(attr);
+            let attr = findAttr(dim, f.AttributeName);
+            if (!attr) {
+                // Filtro por una jerarquía de SAP (por su nombre): su atributo de nodos
+                const h = (dim.hierarchies || []).find(x => U(x.name) === U(f.AttributeName));
+                if (h && h.levels && h.levels[0]) attr = findAttr(dim, h.levels[0].attribute);
+            }
+            if (!attr) throw new Error(`SAP: no se puede filtrar por «${f.AttributeName}».`);
+            const target = sapTarget(dim, attr);
+            const kind = target.kind;
             if (kind === "prop") throw new Error(`SAP: todavía no se puede filtrar por el atributo «${attr.alias || attr.name}».`);
             const parsed = (typeof parseStoredFilterValue === "function") ? parseStoredFilterValue(f.Value) : null;
             if (!parsed) return;
@@ -151,9 +169,13 @@
             }
             include = include.map(String).filter(v => v.trim() !== "");
             exclude = exclude.map(String).filter(v => v.trim() !== "");
-            if (include.length || exclude.length) filters.push({ dim: dim.sap.dim, kind, include, exclude, label: f.AttributeName });
+            if (include.length || exclude.length) filters.push({ dim: target.dim, kind, include, exclude, label: f.AttributeName });
         });
 
+        filters.forEach(f => {
+            const ax = bases.get(baseChar(model, f.dim));
+            if (ax && ax !== f.dim) throw new Error("SAP: no se puede filtrar por otra jerarquía (o por la característica) de una característica que ya está en el informe con otra vista. Filtra por la misma que tienes en filas o columnas.");
+        });
         return { cols, rows, dims, measures, filters };
     }
 
@@ -491,7 +513,8 @@
             const hit = findAttrAnywhere(a.model, expr);
             if (!hit) throw new Error(`SAP: no se pueden leer los valores de «${expr}».`);
             if (attrKind(hit.attr) === "prop") throw new Error(`SAP: todavía no se pueden leer los valores del atributo «${hit.attr.alias || hit.attr.name}».`);
-            return { name, dim: hit.dim.sap.dim, kind: attrKind(hit.attr) };
+            const t = sapTarget(hit.dim, hit.attr);
+            return { name, dim: t.dim, kind: t.kind };
         });
         const dims = Array.from(new Set(cols.map(c => c.dim)));
         if (dims.length !== 1) throw new Error("SAP: solo se pueden listar valores de una característica a la vez.");
@@ -520,7 +543,7 @@
             if (!model || model.source !== "sap") return null;
             const out = new Set();
             dimFields(model).forEach(f => (f.attributes || []).forEach(a => {
-                if (attrKind(a) === "text") out.add(U(f.name) + "|" + U(a.name));
+                if (attrKind(a) === "text" || (a.sap && a.sap.internal)) out.add(U(f.name) + "|" + U(a.name));
             }));
             return out;
         } catch (e) { return null; }

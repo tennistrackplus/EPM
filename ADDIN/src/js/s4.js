@@ -237,37 +237,38 @@
                             .sort((a, b) => Number(a.lvl_number) - Number(b.lvl_number))
                             .map(l => s(l.lvl_cap) || s(l.lvl_nam))
                     }));
-                fields.push({
-                    name, alias: caption, dataType: "STRING", type: "DIMENSION", enabled: true,
-                    aggregation: "SUM", format: "Auto",
-                    relProject: "", relDataset: "", relTable: "",
-                    attributes, hierarchies: [], sapHierarchies,
-                    textAttribute: txtName, calcMembers: {},
-                    sap: { dim: dimUnam }
-                });
-
-                // Jerarquías de SAP (todas menos la plana): una DIMENSIÓN más cada una,
-                // con clave y texto. En MDX su nombre es el de la característica
-                // relleno con espacios hasta 30 caracteres + el de la jerarquía:
-                // [2CKOQ…403M   Y1/BS_PL]; sus miembros (.MEMBERS) son los nodos.
+                // Jerarquías de SAP (todas menos la plana): jerarquías de la característica
+                // en el taskpane (su grupo, con su icono), de UN nivel con clave y texto.
+                // Por dentro cada una se consulta como una dimensión más: en MDX su nombre
+                // es el de la característica relleno con espacios hasta 30 caracteres +
+                // el de la jerarquía ([2CKOQ…403M   Y1/BS_PL]) y sus miembros (.MEMBERS)
+                // son los nodos, ya agregados por SAP.
+                const drHierarchies = [];
+                const hryNames = new Set();
                 hierarchies.filter(h => s(h.dim_unam) === dimUnam && s(h.hry_unam) && s(h.hry_unam) !== dimUnam).forEach(h => {
                     const hm = /^\[(\S+)\s+(.+)\]$/.exec(s(h.hry_unam));
                     if (!hm) return;
                     const hryUnam = "[" + hm[1].padEnd(30, " ") + hm[2].trim() + "]";
-                    const hCap = caption + " · " + (s(h.hry_cap) || hm[2].trim());
-                    const hName = ident(hCap);
-                    const hTxt = ident(hName + "_TXT");
-                    fields.push({
-                        name: hName, alias: hCap, dataType: "STRING", type: "DIMENSION", enabled: true,
-                        aggregation: "SUM", format: "Auto",
-                        relProject: "", relDataset: "", relTable: "",
-                        attributes: [
-                            { name: hName, alias: hCap, dataType: "STRING", isKey: true, enabled: true, sap: { kind: "key" } },
-                            { name: hTxt, alias: hCap + " (texto)", dataType: "STRING", isKey: false, enabled: true, sap: { kind: "text" } }
-                        ],
-                        hierarchies: [], textAttribute: hTxt, calcMembers: {},
-                        sap: { dim: hryUnam, hierarchyOf: dimUnam }
-                    });
+                    const base = s(h.hry_cap) || hm[2].trim();
+                    let hCap = base, k = 2;
+                    while (hryNames.has(hCap.toUpperCase())) hCap = base + " (" + (k++) + ")";
+                    hryNames.add(hCap.toUpperCase());
+                    const an = ident(name + "_JER_" + hCap);
+                    const tn = ident(an + "_TXT");
+                    attributes.push({ name: an, alias: an, dataType: "STRING", isKey: false, enabled: true,
+                        sap: { kind: "hry", hry: hryUnam, internal: true } });
+                    attributes.push({ name: tn, alias: tn, dataType: "STRING", isKey: false, enabled: true,
+                        sap: { kind: "hrytxt", hry: hryUnam, internal: true } });
+                    drHierarchies.push({ name: hCap, levels: [{ attribute: an, textAttribute: tn }], sap: { hry: hryUnam } });
+                });
+
+                fields.push({
+                    name, alias: caption, dataType: "STRING", type: "DIMENSION", enabled: true,
+                    aggregation: "SUM", format: "Auto",
+                    relProject: "", relDataset: "", relTable: "",
+                    attributes, hierarchies: drHierarchies, sapHierarchies,
+                    textAttribute: txtName, calcMembers: {},
+                    sap: { dim: dimUnam }
                 });
             });
 
