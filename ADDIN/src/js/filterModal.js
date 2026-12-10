@@ -297,7 +297,7 @@ const FilterModal = {
                 }
                 const items = buildMemberTree(parseBqRows(json), query);
                 // SAP: jerarquía de SAP en una columna -> profundidad de cada nodo (árbol)
-                if (window.DracoSapReport && window.DracoSapReport.applyTreeDepth) window.DracoSapReport.applyTreeDepth(fieldData.dim, items);
+                if (window.DracoSapReport && window.DracoSapReport.ensureTreeDepth) await window.DracoSapReport.ensureTreeDepth(fieldData.dim, items);
                 // Cálculos entre miembros (del informe y del modelo, p. ej.
                 // OIBDA = [Ingresos] - [Gastos]): se ofrecen como un miembro más
                 // al final de la lista. Si se filtra, el cálculo solo sale

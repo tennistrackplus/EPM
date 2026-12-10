@@ -139,6 +139,18 @@
             return u;
         });
 
+        const filters = readFilters(model);
+
+        filters.forEach(f => {
+            const ax = bases.get(baseChar(model, f.dim));
+            if (ax && ax !== f.dim) throw new Error("SAP: no se puede filtrar por otra jerarquía (o por la característica) de una característica que ya está en el informe con otra vista. Filtra por la misma que tienes en filas o columnas.");
+        });
+        return { cols, rows, dims, measures, filters };
+    }
+
+    // Filtros del informe (ReportState.Filters) -> [{dim, kind, include, exclude, label}]
+    // skipBase: características (nombre MDX base) cuyos filtros no se aplican (ejes Estáticos)
+    function readFilters(model, skipBase) {
         const filters = [];
         (ReportState.Filters || []).forEach(f => {
             if (!f || String(f.Value || "").trim() === "") return;
@@ -176,12 +188,7 @@
             exclude = exclude.map(String).filter(v => v.trim() !== "");
             if (include.length || exclude.length) filters.push({ dim: target.dim, kind, include, exclude, label: f.AttributeName });
         });
-
-        filters.forEach(f => {
-            const ax = bases.get(baseChar(model, f.dim));
-            if (ax && ax !== f.dim) throw new Error("SAP: no se puede filtrar por otra jerarquía (o por la característica) de una característica que ya está en el informe con otra vista. Filtra por la misma que tienes en filas o columnas.");
-        });
-        return { cols, rows, dims, measures, filters };
+        return skipBase ? filters.filter(f => !skipBase.has(baseChar(model, f.dim))) : filters;
     }
 
     // -----------------------------------------------------------------
@@ -618,6 +625,36 @@
      * llegan en una sola columna y en el orden de SAP; se les pone la
      * profundidad de su nivel para que el selector los pinte como árbol.
      */
+    /**
+     * Igual que applyTreeDepth, pero si falta el nivel de algún nodo (p. ej. la
+     * lista de miembros salió de la caché de la sesión y solo conocemos los
+     * niveles de lo que trajo el informe), lee antes la jerarquía completa.
+     */
+    async function ensureTreeDepth(dimName, items) {
+        try {
+            const a = activeModel();
+            if (!a || !Array.isArray(items)) return;
+            const dimField = findDim(a.model, dimName);
+            if (!dimField) return;
+            const hrys = (dimField.attributes || []).filter(at => at.sap && at.sap.kind === "hry").map(at => at.sap.hry);
+            if (!hrys.length) return;
+            const known = v => hrys.some(h => memberLevels.has(h) && memberLevels.get(h).has(String(v)));
+            const missing = items.some(it => it && !it.calc && it.value !== undefined && !known(it.value));
+            if (missing) {
+                const connId = await ensureSession(a.model);
+                for (const h of hrys) {
+                    const hryAttr = (dimField.attributes || []).find(at => at.sap && at.sap.kind === "hry" && at.sap.hry === h);
+                    if (!hryAttr || !items.some(it => U(it.attribute) === U(hryAttr.name) || U(it.attribute) === U(hryAttr.name + "_TXT"))) continue;
+                    const members = await listMembers(connId, a.model, h);
+                    const lv = memberLevels.get(h) || new Map();
+                    (members || []).forEach(mb => lv.set(keyOf(mb.mem_unam), Number(mb.level) || 0));
+                    memberLevels.set(h, lv);
+                }
+            }
+        } catch (e) { console.warn("[Draco SAP] No se pudieron leer los niveles de la jerarquía:", e); }
+        applyTreeDepth(dimName, items);
+    }
+
     function applyTreeDepth(dimName, items) {
         try {
             const a = activeModel();
@@ -787,6 +824,56 @@
         return u || firstMeasure(model);
     }
 
+
+    // Filtros en estático/híbrido: los de las características de los ejes dinámicos
+    // recortan su conjunto; el resto va al WHERE (un valor) o a un AGGREGATE.
+    function filterClauses(model, filters, axisDims, captionMaps) {
+        const withs = [], slicer = [];
+        const restrict = (dim, baseSet) => {
+            const hry = isHryDim(model, dim);
+            const ref = k => hry ? "DESCENDANTS(" + memberRef(dim, k) + ", 0, SELF_AND_AFTER)" : memberRef(dim, k);
+            let set = baseSet;
+            filters.filter(f => f.dim === dim).forEach(f => {
+                const inc = filterKeys(f, f.include, captionMaps);
+                const exc = filterKeys(f, f.exclude, captionMaps);
+                if (f.include.length) set = "{" + inc.map(ref).join(", ") + "}";
+                if (exc.length) set = "EXCEPT(" + set + ", {" + exc.map(ref).join(", ") + "})";
+            });
+            return set;
+        };
+        let n = 0;
+        Array.from(new Set(filters.filter(f => !axisDims.includes(f.dim)).map(f => f.dim))).forEach(dim => {
+            const fs = filters.filter(f => f.dim === dim);
+            const hry = isHryDim(model, dim);
+            const inc = [];
+            fs.forEach(f => filterKeys(f, f.include, captionMaps).forEach(k => inc.push(k)));
+            const hasExc = fs.some(f => f.exclude.length);
+            if (!hasExc && inc.length === 1) { slicer.push(memberRef(dim, inc[0])); return; }
+            let set;
+            if (hry) {
+                if (hasExc) throw new Error("SAP: excluir nodos de una jerarquía que no está en filas ni columnas todavía no está disponible. Elige los nodos que quieres.");
+                set = "{" + inc.map(k => memberRef(dim, k)).join(", ") + "}";
+            } else {
+                set = restrict(dim, dim + ".[LEVEL01].MEMBERS");
+            }
+            const name = dim + ".[DRACO_F" + (++n) + "]";
+            withs.push(`  MEMBER ${name} AS 'AGGREGATE(${set})'`);
+            slicer.push(name);
+        });
+        return { withs, slicer, restrict };
+    }
+
+    async function captionMapsForFilters(connId, model, filters, maps) {
+        for (const f of filters || []) if (f.kind === "text" && !maps[f.dim]) maps[f.dim] = await captionMap(connId, model, f.dim);
+        return maps;
+    }
+
+    function baseSetOf(lines, model) {
+        const set = new Set();
+        lines.forEach(l => l.conds.forEach(c => set.add(baseChar(model, c.dim))));
+        return set;
+    }
+
     /** Estático (los dos ejes con líneas EPM_VALUE). Lo llama buildSQLFixed de commands.js. */
     function buildFixedQuery(args) {
         const a = activeModel();
@@ -801,6 +888,8 @@
             rowFallback: Number(args.rowFallback) || 1, colFallback: Number(args.colFallback) || 1,
             measure: measureByName(model, args.measureName)
         };
+        // Filtros del informe (no los de las características que ya filtran las líneas)
+        spec.filters = readFilters(model, baseSetOf([...spec.rows, ...spec.cols], model));
         const q = { sapMdx: true, mode: "fixed", modelName: a.name, reportId: (typeof ReportState !== "undefined") ? ReportState.ReportId : null, spec, toString() { return this.text; } };
         try { q.text = fixedMdx(model, spec, {}, (model.sap && model.sap.variables) || []); } catch (e) { q.text = "(MDX: " + e.message + ")"; }
         return q;
@@ -810,6 +899,7 @@
         const cube = (model.sap && model.sap.cube) || "";
         const rowT = tuplesFor(spec.rows, captionMaps);
         const colT = tuplesFor(spec.cols, captionMaps);
+        const fc = filterClauses(model, spec.filters || [], [], captionMaps);
         let mdx, where = "";
         if (colT.length) {
             mdx = "SELECT\n  {" + colT.join(",\n   ") + "} ON COLUMNS";
@@ -819,8 +909,10 @@
             mdx = "SELECT\n  {" + spec.measure + "} ON COLUMNS";
             if (rowT.length) mdx += ",\n  {" + rowT.join(",\n   ") + "} ON ROWS";
         }
+        if (fc.withs.length) mdx = "WITH\n" + fc.withs.join("\n") + "\n" + mdx;
         mdx += "\nFROM [" + cube + "]";
-        if (where) mdx += "\nWHERE (" + where + ")";
+        const slicer = (where ? [where] : []).concat(fc.slicer);
+        if (slicer.length) mdx += "\nWHERE (" + slicer.join(", ") + ")";
         return mdx + sapVariablesClause(variables);
     }
 
@@ -830,6 +922,7 @@
         const connId = await ensureSession(model);
         const variables = await reportVariables(q.modelName, model, q.reportId);
         const maps = await captionMapsForLines(connId, model, [...q.spec.rows, ...q.spec.cols]);
+        await captionMapsForFilters(connId, model, q.spec.filters, maps);
         const mdx = fixedMdx(model, q.spec, maps, variables);
         q.text = mdx;
         console.log("[Draco SAP] MDX (estático) ->\n" + mdx);
@@ -859,7 +952,7 @@
             if (!attr) throw new Error(`SAP: «${c.attr}» no es un campo de «${c.dim}».`);
             const t = sapTarget(dimField, attr);
             if (t.kind === "prop") throw new Error(`SAP: el atributo «${attr.alias || attr.name}» todavía no se puede usar en informes.`);
-            return t;
+            return Object.assign({}, t, { attrName: attr.name });
         });
         const dynMeasures = (plan.dynMeasures || []).map(n => measureByName(model, n));
         const spec = {
@@ -872,6 +965,7 @@
             measureNames: plan.measureCols.map(m => m.name),
             dynMeasureNames: plan.dynMeasures || []
         };
+        spec.filters = readFilters(model, baseSetOf(spec.staticLines, model));
         const q = { sapMdx: true, mode: "hybrid", modelName: a.name, reportId: (typeof ReportState !== "undefined") ? ReportState.ReportId : null, spec, toString() { return this.text; } };
         try { q.text = hybridMdx(model, spec, {}, (model.sap && model.sap.variables) || []); } catch (e) { q.text = "(MDX: " + e.message + ")"; }
         return q;
@@ -883,14 +977,16 @@
         if (spec.dynMeasures.length) staticSet = "CROSSJOIN(" + staticSet + ", {" + spec.dynMeasures.join(", ") + "})";
         const dims = [];
         spec.dyn.forEach(t => { if (!dims.includes(t.dim)) dims.push(t.dim); });
+        const fc = filterClauses(model, spec.filters || [], dims, captionMaps);
         let rowsExpr = "";
         dims.forEach(d => {
-            const set = isHryDim(model, d) ? d + ".MEMBERS" : d + ".[LEVEL01].MEMBERS";
+            const set = fc.restrict(d, isHryDim(model, d) ? d + ".MEMBERS" : d + ".[LEVEL01].MEMBERS");
             rowsExpr = rowsExpr ? `CROSSJOIN(${rowsExpr}, ${set})` : set;
         });
-        let mdx = "SELECT\n  " + staticSet + " ON COLUMNS";
+        let mdx = (fc.withs.length ? "WITH\n" + fc.withs.join("\n") + "\n" : "") + "SELECT\n  " + staticSet + " ON COLUMNS";
         if (rowsExpr) mdx += ",\n  NON EMPTY " + rowsExpr + "\n    DIMENSION PROPERTIES MEMBER_CAPTION ON ROWS";
         mdx += "\nFROM [" + cube + "]";
+        if (fc.slicer.length) mdx += "\nWHERE (" + fc.slicer.join(", ") + ")";
         return mdx + sapVariablesClause(variables);
     }
 
@@ -900,6 +996,7 @@
         const connId = await ensureSession(model);
         const variables = await reportVariables(q.modelName, model, q.reportId);
         const maps = await captionMapsForLines(connId, model, q.spec.staticLines);
+        await captionMapsForFilters(connId, model, q.spec.filters, maps);
         const mdx = hybridMdx(model, q.spec, maps, variables);
         q.text = mdx;
         console.log("[Draco SAP] MDX (híbrido) ->\n" + mdx);
@@ -925,8 +1022,24 @@
         // Resultado con el formato del híbrido: LINE_ID, DYN_ID, P_ID, campos dinámicos, una columna por medida.
         // DYN_ID = orden de SAP del miembro dinámico (en las jerarquías, cada nodo y debajo sus hijos).
         const out = [];
+        // Sangría de las jerarquías de SAP del eje dinámico (la usa jsonPaintHybrid): campo|valor -> nivel
+        const indent = new Map();
+        const minLv = new Map();
+        rowTuples.forEach(t => sp.dyn.forEach(d => {
+            if (!d.sapOrder) return;
+            const m = memberOf(t.members || [], d.dim);
+            if (m) minLv.set(d.dim, Math.min(minLv.has(d.dim) ? minLv.get(d.dim) : Infinity, Number(m.level) || 0));
+        }));
         rowTuples.forEach((t, ri) => {
             const members = t.members || [];
+            sp.dyn.forEach(d => {
+                if (!d.sapOrder) return;
+                const m = memberOf(members, d.dim);
+                if (!m) return;
+                const unam = m.uniqueName || m.unique_name || "";
+                const v = d.kind === "text" ? (m.caption || keyOf(unam)) : (unam ? keyOf(unam) : (m.caption || ""));
+                indent.set(U(d.attrName) + "|" + String(v), (Number(m.level) || 0) - (minLv.get(d.dim) || 0));
+            });
             const attrs = sp.dyn.map(d => {
                 const m = memberOf(members, d.dim);
                 if (!m) return null;
@@ -948,6 +1061,7 @@
                 out.push([l.id, ri + 1, ri + 1, ...attrs, ...vals]);
             });
         });
+        sapIndents.set(String(q.reportId), indent);
         const names = ["LINE_ID", "DYN_ID", "P_ID", ...sp.dyn.map((_, i) => "D" + (i + 1)), ...sp.measureNames.map((_, i) => "M" + (i + 1))];
         return bqJson(names, out);
     }
@@ -1069,5 +1183,5 @@
         }
     }
 
-    window.DracoSapReport = { isActive, applyTreeDepth, renderVariableTags, openVariablesDialog, buildQuery, buildFixedQuery, buildHybridQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
+    window.DracoSapReport = { isActive, applyTreeDepth, ensureTreeDepth, renderVariableTags, openVariablesDialog, buildQuery, buildFixedQuery, buildHybridQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
 })();
