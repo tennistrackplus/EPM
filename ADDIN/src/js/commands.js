@@ -9318,6 +9318,8 @@ async function loadDracoPickerItems(located, tag) {
                 json = await dracoMemberQuery(sql, tag);
             }
             const items = query ? dracoParseMembersWithText(json, query, located.dim) : parseMemberJsonTree(json, located.dim);
+            // SAP: jerarquía de SAP en una columna -> profundidad de cada nodo (árbol)
+            if (window.DracoSapReport && window.DracoSapReport.ensureTreeDepth) await window.DracoSapReport.ensureTreeDepth(located.dim, items);
             // Cálculos entre miembros de ese atributo (del informe y del modelo):
             // se pueden elegir como una línea más del eje Estático.
             try {

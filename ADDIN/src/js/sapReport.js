@@ -625,6 +625,36 @@
      * llegan en una sola columna y en el orden de SAP; se les pone la
      * profundidad de su nivel para que el selector los pinte como árbol.
      */
+    /**
+     * Igual que applyTreeDepth, pero si falta el nivel de algún nodo (p. ej. la
+     * lista de miembros salió de la caché de la sesión y solo conocemos los
+     * niveles de lo que trajo el informe), lee antes la jerarquía completa.
+     */
+    async function ensureTreeDepth(dimName, items) {
+        try {
+            const a = activeModel();
+            if (!a || !Array.isArray(items)) return;
+            const dimField = findDim(a.model, dimName);
+            if (!dimField) return;
+            const hrys = (dimField.attributes || []).filter(at => at.sap && at.sap.kind === "hry").map(at => at.sap.hry);
+            if (!hrys.length) return;
+            const known = v => hrys.some(h => memberLevels.has(h) && memberLevels.get(h).has(String(v)));
+            const missing = items.some(it => it && !it.calc && it.value !== undefined && !known(it.value));
+            if (missing) {
+                const connId = await ensureSession(a.model);
+                for (const h of hrys) {
+                    const hryAttr = (dimField.attributes || []).find(at => at.sap && at.sap.kind === "hry" && at.sap.hry === h);
+                    if (!hryAttr || !items.some(it => U(it.attribute) === U(hryAttr.name) || U(it.attribute) === U(hryAttr.name + "_TXT"))) continue;
+                    const members = await listMembers(connId, a.model, h);
+                    const lv = memberLevels.get(h) || new Map();
+                    (members || []).forEach(mb => lv.set(keyOf(mb.mem_unam), Number(mb.level) || 0));
+                    memberLevels.set(h, lv);
+                }
+            }
+        } catch (e) { console.warn("[Draco SAP] No se pudieron leer los niveles de la jerarquía:", e); }
+        applyTreeDepth(dimName, items);
+    }
+
     function applyTreeDepth(dimName, items) {
         try {
             const a = activeModel();
@@ -1153,5 +1183,5 @@
         }
     }
 
-    window.DracoSapReport = { isActive, applyTreeDepth, renderVariableTags, openVariablesDialog, buildQuery, buildFixedQuery, buildHybridQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
+    window.DracoSapReport = { isActive, applyTreeDepth, ensureTreeDepth, renderVariableTags, openVariablesDialog, buildQuery, buildFixedQuery, buildHybridQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
 })();
