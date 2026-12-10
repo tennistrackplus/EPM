@@ -144,18 +144,23 @@
             if (!f || String(f.Value || "").trim() === "") return;
             const dim = findDim(model, f.Dimension);
             if (!dim) return;
+            const parsed = (typeof parseStoredFilterValue === "function") ? parseStoredFilterValue(f.Value) : null;
+            if (!parsed) return;
             let attr = findAttr(dim, f.AttributeName);
             if (!attr) {
                 // Filtro por una jerarquía de SAP (por su nombre): su atributo de nodos
                 const h = (dim.hierarchies || []).find(x => U(x.name) === U(f.AttributeName));
                 if (h && h.levels && h.levels[0]) attr = findAttr(dim, h.levels[0].attribute);
             }
-            if (!attr) throw new Error(`SAP: no se puede filtrar por «${f.AttributeName}».`);
+            if (!attr) {
+                // Filtro de jerarquía guardado sin atributo: cada nodo elegido lleva el suyo
+                const it = [...(parsed.items || []), ...(parsed.excludeItems || [])].find(x => x && typeof x === "object" && x.attribute);
+                if (it) attr = findAttr(dim, it.attribute);
+            }
+            if (!attr) throw new Error(`SAP: no se puede filtrar por «${f.AttributeName || f.Dimension}».`);
             const target = sapTarget(dim, attr);
             const kind = target.kind;
             if (kind === "prop") throw new Error(`SAP: todavía no se puede filtrar por el atributo «${attr.alias || attr.name}».`);
-            const parsed = (typeof parseStoredFilterValue === "function") ? parseStoredFilterValue(f.Value) : null;
-            if (!parsed) return;
             const itemVal = (it) => (it && typeof it === "object") ? (it.value !== undefined ? it.value : it.display) : it;
             let include = [], exclude = [];
             if (parsed.mode === "values" || parsed.mode === "mixed") {
@@ -212,12 +217,15 @@
         const slicer = [];
 
         const setFor = (dim) => {
-            let set = isHryDim(model, dim) ? dim + ".MEMBERS" : dim + ".[LEVEL01].MEMBERS";
+            const hry = isHryDim(model, dim);
+            let set = hry ? dim + ".MEMBERS" : dim + ".[LEVEL01].MEMBERS";
+            // En una jerarquía de SAP, elegir un nodo es elegir el nodo y todo lo que cuelga de él
+            const ref = k => hry ? "DESCENDANTS(" + memberRef(dim, k) + ", 0, SELF_AND_AFTER)" : memberRef(dim, k);
             plan.filters.filter(f => f.dim === dim).forEach(f => {
                 const inc = filterKeys(f, f.include, captionMaps);
                 const exc = filterKeys(f, f.exclude, captionMaps);
-                if (f.include.length) set = "{" + (inc.length ? inc.map(k => memberRef(dim, k)).join(", ") : "") + "}";
-                if (exc.length) set = "EXCEPT(" + set + ", {" + exc.map(k => memberRef(dim, k)).join(", ") + "})";
+                if (f.include.length) set = "{" + (inc.length ? inc.map(ref).join(", ") : "") + "}";
+                if (exc.length) set = "EXCEPT(" + set + ", {" + exc.map(ref).join(", ") + "})";
             });
             return set;
         };
@@ -231,8 +239,17 @@
             if (onlyOne) {
                 slicer.push(memberRef(dim, filterKeys(fs[0], fs[0].include, captionMaps)[0]));
             } else {
+                let set = setFor(dim);
+                if (isHryDim(model, dim)) {
+                    // Jerarquía fuera de los ejes: se agregan solo los nodos elegidos (cada nodo ya
+                    // suma lo que cuelga de él; con sus descendientes se contaría dos veces)
+                    if (fs.some(f => f.exclude.length)) throw new Error("SAP: excluir nodos de una jerarquía que no está en filas ni columnas todavía no está disponible. Elige los nodos que quieres.");
+                    const keys = [];
+                    fs.forEach(f => filterKeys(f, f.include, captionMaps).forEach(k => keys.push(k)));
+                    set = "{" + keys.map(k => memberRef(dim, k)).join(", ") + "}";
+                }
                 const name = dim + ".[DRACO_F" + (++nCalc) + "]";
-                withs.push(`  MEMBER ${name} AS 'AGGREGATE(${setFor(dim)})'`);
+                withs.push(`  MEMBER ${name} AS 'AGGREGATE(${set})'`);
                 slicer.push(name);
             }
         });
