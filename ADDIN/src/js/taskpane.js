@@ -2780,6 +2780,13 @@ const TaskPaneApp = {
      * nombre en Excel, no solo la fila de diseño de este informe.
      * ----------------------------------------------------------- */
     renderLockedFilterTags(filtersContent) {
+        // SAP: variables de la query del informe (js/sapReport.js), tras los filtros
+        if (filtersContent && window.DracoSapReport && window.DracoSapReport.renderVariableTags) {
+            window.DracoSapReport.renderVariableTags(filtersContent, this.currentReportId, () => {
+                this.rerenderFiltersZone();
+                this.scheduleAutoUpdate();
+            });
+        }
         if (!filtersContent || !window.FilterRangeStore) return;
 
         const all = window.FilterRangeStore.getAll();
