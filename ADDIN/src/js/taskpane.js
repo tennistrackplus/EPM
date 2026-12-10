@@ -860,6 +860,16 @@ const TaskPaneApp = {
      */
     async editReportFromTaskpane() {
         const btn = document.getElementById("btnEditReport");
+        // Conexión del informe: no se edita si no es la suya (js/reportConnections.js)
+        if (window.DracoReportConn && this.currentReportId) {
+            try {
+                window.DracoReportConn.check(this.currentReportId);
+            } catch (connErr) {
+                this.setAutoStatus("Conexión del informe no disponible");
+                alert(connErr.message || String(connErr));
+                return;
+            }
+        }
         try {
             if (btn) btn.disabled = true;
             this.setAutoStatus("Editando report…");
@@ -884,6 +894,7 @@ const TaskPaneApp = {
             }
 
             await this.loadDesignFromSheet();
+            if (window.DracoReportConn && this.currentReportId) await window.DracoReportConn.remember(this.currentReportId);
             this.setAutoStatus(`Editando "${activeSheetName}"`);
         } catch (err) {
             console.error("Error en 'Editar report':", err);
