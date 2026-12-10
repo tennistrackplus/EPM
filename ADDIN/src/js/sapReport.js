@@ -182,10 +182,17 @@
     // -----------------------------------------------------------------
     // MDX
     // -----------------------------------------------------------------
+    // Valores de una variable: values (editados en el popup) o el valor por defecto de la query
+    function varValues(v) {
+        if (!v) return [];
+        if (Array.isArray(v.values)) return v.values.map(x => String(x)).filter(x => x !== "");
+        return (v.defaultValue !== undefined && v.defaultValue !== null && String(v.defaultValue) !== "") ? [String(v.defaultValue)] : [];
+    }
+
     function sapVariablesClause(vars) {
-        const parts = (vars || [])
-            .filter(v => v && v.defaultValue)
-            .map(v => `  ${v.name} INCLUDING '${String(v.defaultValue).replace(/'/g, "''")}'`);
+        const parts = [];
+        (vars || []).forEach(v => varValues(v).forEach(val =>
+            parts.push(`  ${v.name} INCLUDING '${String(val).replace(/'/g, "''")}'`)));
         return parts.length ? "\nSAP VARIABLES\n" + parts.join("\n") : "";
     }
 
@@ -297,10 +304,10 @@
                 try { await SapStore.saveReportVars(key, entry); } catch (e) { console.warn("[Draco SAP] No se pudieron guardar las variables del informe:", e); }
             }
         }
-        const missing = entry.variables.filter(v => v.mandatory && !v.defaultValue);
+        const missing = entry.variables.filter(v => v.mandatory && !varValues(v).length);
         if (missing.length) {
             throw new Error("SAP: faltan valores para variables obligatorias: " + missing.map(v => v.caption || v.name).join(", ")
-                + ". (La edición de variables llegará en la siguiente fase.)");
+                + ". Haz doble clic en una variable de la zona Filtros para rellenarlas.");
         }
         return entry.variables;
     }
@@ -916,6 +923,101 @@
         return bqJson(names, out);
     }
 
+    // -----------------------------------------------------------------
+    // Variables de la query en la zona Filtros (una etiqueta por variable
+    // con valor; doble clic -> popup con TODAS las variables)
+    // -----------------------------------------------------------------
+    function variablesForReport(reportId) {
+        const a = activeModel();
+        if (!a) return null;
+        const key = String(reportId === null || reportId === undefined ? "0" : reportId);
+        const entry = window.SapStore ? SapStore.getReportVars(key) : null;
+        const vars = (entry && entry.modelName === a.name) ? entry.variables
+            : JSON.parse(JSON.stringify((a.model.sap && a.model.sap.variables) || []));
+        return { modelName: a.name, model: a.model, key, variables: vars };
+    }
+
+    async function saveVariablesForReport(reportId, variables) {
+        const info = variablesForReport(reportId);
+        if (!info) return;
+        await SapStore.saveReportVars(info.key, {
+            modelName: info.modelName,
+            query: info.model.sap && info.model.sap.query,
+            variables,
+            frozenAt: new Date().toISOString()
+        });
+    }
+
+    let varsDialogOpen = false;
+    function openVariablesDialog(reportId) {
+        const info = variablesForReport(reportId);
+        if (!info || varsDialogOpen) return Promise.resolve(false);
+        varsDialogOpen = true;
+        const payload = info.variables.map(v => ({
+            name: v.name, caption: v.caption || v.name, mandatory: !!v.mandatory,
+            single: String(v.selection || "").toUpperCase() === "P", values: varValues(v)
+        }));
+        const build = (typeof DRACO_BUILD !== "undefined") ? DRACO_BUILD : "1";
+        const url = new URL("sapVariablesDialog.html?v=" + encodeURIComponent(build), window.location.href).href;
+        return new Promise(resolve => {
+            const finish = (r) => { varsDialogOpen = false; resolve(r); };
+            Office.context.ui.displayDialogAsync(url, { height: 60, width: 50, displayInIframe: false }, res => {
+                if (res.status === Office.AsyncResultStatus.Failed) { console.error("[Draco SAP] Variables:", res.error && res.error.message); finish(false); return; }
+                const dialog = res.value;
+                let settled = false;
+                const close = () => { try { dialog.close(); } catch (e) { /* cerrado */ } };
+                dialog.addEventHandler(Office.EventType.DialogMessageReceived, async arg => {
+                    let p; try { p = JSON.parse(arg.message); } catch (e) { return; }
+                    if (p.type === "ready") { dialog.messageChild(JSON.stringify({ type: "init", query: info.model.sap && info.model.sap.query, variables: payload })); return; }
+                    if (p.type === "cancel") { settled = true; close(); finish(false); return; }
+                    if (p.type === "apply") {
+                        settled = true; close();
+                        const byName = new Map((p.variables || []).map(v => [v.name, v.values || []]));
+                        const vars = info.variables.map(v => Object.assign({}, v, { values: byName.has(v.name) ? byName.get(v.name).map(String) : varValues(v) }));
+                        try { await saveVariablesForReport(reportId, vars); } catch (e) { console.error("[Draco SAP] No se pudieron guardar las variables:", e); }
+                        finish(true);
+                    }
+                });
+                dialog.addEventHandler(Office.EventType.DialogEventReceived, () => { if (!settled) finish(false); });
+            });
+        });
+    }
+
+    /** Etiquetas de variables en la zona Filtros (las pinta taskpane.js tras los filtros). */
+    function renderVariableTags(container, reportId, onChange) {
+        try {
+            if (!container || reportId === null || reportId === undefined || !isActive()) return;
+            const info = variablesForReport(reportId);
+            if (!info || !info.variables.length) return;
+            const withValue = info.variables.filter(v => varValues(v).length);
+            const items = withValue.length
+                ? withValue.map(v => ({ text: (v.caption || v.name) + ": " + varValues(v).join(", "), v }))
+                : [{ text: "Variables: (vacío · doble clic para elegir)", v: null }];
+            items.forEach(it => {
+                const tag = document.createElement("div");
+                tag.className = "dropped-tag sap-var-tag";
+                tag.draggable = false;
+                tag.style.borderLeft = "3px solid var(--brand-primary, #0F6CBD)";
+                tag.style.background = "var(--brand-primary-light, #EBF3FC)";
+                tag.title = "Variable de la query de SAP. Doble clic para cambiar las variables.";
+                const icon = document.createElement("span");
+                icon.textContent = "\u{1D465} ";
+                icon.style.cssText = "font-family:Georgia,'Times New Roman',serif;font-style:italic;font-weight:700;color:var(--brand-primary,#0F6CBD);";
+                const title = document.createElement("span");
+                title.className = "dropped-tag-title";
+                title.textContent = it.text;       // textContent: los valores vienen del usuario/SAP
+                tag.appendChild(icon);
+                tag.appendChild(title);
+                tag.addEventListener("dblclick", async e => {
+                    e.stopPropagation();
+                    const changed = await openVariablesDialog(reportId);
+                    if (changed && typeof onChange === "function") onChange();
+                });
+                container.appendChild(tag);
+            });
+        } catch (e) { console.warn("[Draco SAP] Etiquetas de variables:", e); }
+    }
+
     /** «DIM|ATRIBUTO» que el taskpane no lista en un modelo de SAP (los atributos de texto) */
     function hiddenAttributes(modelName) {
         try {
@@ -938,5 +1040,5 @@
         }
     }
 
-    window.DracoSapReport = { isActive, applyTreeDepth, buildQuery, buildFixedQuery, buildHybridQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
+    window.DracoSapReport = { isActive, applyTreeDepth, renderVariableTags, openVariablesDialog, buildQuery, buildFixedQuery, buildHybridQuery, execute, maybeMemberQuery, assertDynamicOnly, hiddenAttributes, indentFor, filterAndCompactAxis, _buildMdx: buildMdx, _makePlan: makePlan, _toRecords: toRecords, _keyOf: keyOf };
 })();
