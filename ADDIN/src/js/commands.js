@@ -4123,6 +4123,8 @@ async function jsonPaintHybrid(context, json, reportId, plan, editReportGrid) {
                                 : buildEpmValueFormula(fld.dim, lv.attr, v);
                         }
                         indent = depth - 1;
+                        // SAP: jerarquía de SAP (una columna) -> sangría del nivel del nodo
+                        if (window.DracoSapReport) { const si = window.DracoSapReport.indentFor(reportId, lv.attr, t.mem.attrs[lv.col]); if (si !== null) indent = si; }
                     }
                 }
                 const r = plan.dynamicIsColumns ? k : j, c = plan.dynamicIsColumns ? j : k;

@@ -73,7 +73,8 @@ async function sapCheckStatus() {
         const st = await sapAsk("status", { connectionId });
         if (st && st.connected) {
             document.getElementById("sapSearchBox").style.display = "";
-            sapListHint("Busca una query por su nombre técnico, su vista CDS o parte de su descripción.");
+            if (sapFavorites(connectionId).length) sapShowFavorites();
+            else sapListHint("Busca una query por su nombre técnico, su vista CDS o parte de su descripción, o pulsa «Ver todas». Márcalas con ☆ para tenerlas como favoritas.");
             document.getElementById("sapSearch").focus();
         } else {
             document.getElementById("sapLoginBox").style.display = "";
@@ -105,30 +106,89 @@ async function sapLogin() {
     }
 }
 
-async function sapSearch() {
+// Queries favoritas de SAP: por conexión, en este equipo (localStorage del add-in,
+// se mantienen entre versiones y libros). Al abrir se ven solo las favoritas.
+function sapFavKey(connectionId) { return "draco_sap_fav_queries_" + connectionId; }
+function sapFavorites(connectionId) {
+    try { const v = JSON.parse(localStorage.getItem(sapFavKey(connectionId)) || "[]"); return Array.isArray(v) ? v : []; }
+    catch (e) { return []; }
+}
+function sapSetFavorites(connectionId, list) {
+    try { localStorage.setItem(sapFavKey(connectionId), JSON.stringify(list)); }
+    catch (e) { showToast("No se han podido guardar las favoritas en este equipo.", "error"); }
+}
+function sapIsFavorite(connectionId, query) {
+    return sapFavorites(connectionId).some(f => String(f.query).toUpperCase() === String(query).toUpperCase());
+}
+function sapToggleFavorite(connectionId, q) {
+    const favs = sapFavorites(connectionId);
+    const i = favs.findIndex(f => String(f.query).toUpperCase() === String(q.query).toUpperCase());
+    if (i >= 0) favs.splice(i, 1);
+    else favs.push({ query: q.query, description: q.description || "", infoprovider: q.infoprovider || "" });
+    favs.sort((a, b) => String(a.query).localeCompare(String(b.query)));
+    sapSetFavorites(connectionId, favs);
+    return i < 0;
+}
+
+function sapRenderQueries(connectionId, queries, favoritesView) {
+    const list = document.getElementById("sapQueryList");
+    list.classList.remove("is-empty");
+    list.innerHTML = "";
+    queries.forEach(q => {
+        const generated = !!q.infoprovider;
+        const text = q.query + (q.description ? " — " + q.description : "") + (generated ? "" : "  (sin generar: ejecútala una vez en RSRT)");
+        const row = dbxRow(generated ? "📊" : "⚠", text, (r) => {
+            if (!generated) { showToast("Esta query no está generada todavía: ejecútala una vez en RSRT y vuelve a buscar.", "error", 7000); return; }
+            list.querySelectorAll(".lkml-server-item.selected").forEach(el => el.classList.remove("selected"));
+            r.classList.add("selected");
+            lkmlSelection = { source: "sap", connectionId, query: q.query, description: q.description || "" };
+            prefillModelName(q.query + (q.description ? " - " + q.description : ""));
+            updateLkmlConfirmButtonState();
+        });
+        // Estrella: marcar / quitar de favoritas
+        const star = document.createElement("button");
+        star.type = "button";
+        star.style.cssText = "margin-left:auto;background:none;border:none;cursor:pointer;font-size:15px;line-height:1;padding:0 4px;color:var(--brand-primary,#0F6CBD);";
+        const paint = () => {
+            const fav = sapIsFavorite(connectionId, q.query);
+            star.textContent = fav ? "★" : "☆";
+            star.title = fav ? "Quitar de favoritas" : "Añadir a favoritas";
+        };
+        paint();
+        star.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const added = sapToggleFavorite(connectionId, q);
+            paint();
+            if (!added && favoritesView) {
+                row.remove();
+                if (!list.querySelector(".lkml-server-item")) sapListHint("No tienes queries favoritas. Busca una query o pulsa «Ver todas» y márcala con ☆.");
+            }
+        });
+        row.style.display = "flex";
+        row.style.alignItems = "center";
+        row.appendChild(star);
+        list.appendChild(row);
+    });
+}
+
+function sapShowFavorites() {
     const connectionId = document.getElementById("sapConnSelect").value;
     if (!connectionId) return;
-    const search = document.getElementById("sapSearch").value.trim();
+    const favs = sapFavorites(connectionId);
+    if (!favs.length) { sapListHint("No tienes queries favoritas. Busca una query o pulsa «Ver todas» y márcala con ☆."); return; }
+    sapRenderQueries(connectionId, favs, true);
+}
+
+async function sapSearch(all) {
+    const connectionId = document.getElementById("sapConnSelect").value;
+    if (!connectionId) return;
+    const search = all === true ? "" : document.getElementById("sapSearch").value.trim();
+    if (all === true) document.getElementById("sapSearch").value = "";
     sapListHint("Buscando queries…");
     try {
         const queries = await sapAsk("queries", { connectionId, search });
         if (!queries || !queries.length) { sapListHint("No hay queries que coincidan."); return; }
-        const list = document.getElementById("sapQueryList");
-        list.classList.remove("is-empty");
-        list.innerHTML = "";
-        queries.forEach(q => {
-            const generated = !!q.infoprovider;
-            const text = q.query + (q.description ? " — " + q.description : "") + (generated ? "" : "  (sin generar: ejecútala una vez en RSRT)");
-            const row = dbxRow(generated ? "📊" : "⚠", text, (r) => {
-                if (!generated) { showToast("Esta query no está generada todavía: ejecútala una vez en RSRT y vuelve a buscar.", "error", 7000); return; }
-                list.querySelectorAll(".lkml-server-item.selected").forEach(el => el.classList.remove("selected"));
-                r.classList.add("selected");
-                lkmlSelection = { source: "sap", connectionId, query: q.query, description: q.description || "" };
-                prefillModelName(q.query + (q.description ? " - " + q.description : ""));
-                updateLkmlConfirmButtonState();
-            });
-            list.appendChild(row);
-        });
+        sapRenderQueries(connectionId, queries, false);
     } catch (err) {
         sapListHint(err.message || "Error al buscar queries.");
         if (/sesión/i.test(err.message || "")) sapCheckStatus();
@@ -145,8 +205,10 @@ function initSapTab() {
     document.getElementById("lkmlTabSap").addEventListener("click", () => { setLkmlActiveTab("sap"); sapCheckStatus(); });
     document.getElementById("sapDlgLoginBtn").addEventListener("click", sapLogin);
     document.getElementById("sapDlgPwd").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sapLogin(); } });
-    document.getElementById("sapSearchBtn").addEventListener("click", sapSearch);
-    document.getElementById("sapSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sapSearch(); } });
+    document.getElementById("sapSearchBtn").addEventListener("click", () => sapSearch(false));
+    document.getElementById("sapAllBtn").addEventListener("click", () => sapSearch(true));
+    document.getElementById("sapFavBtn").addEventListener("click", sapShowFavorites);
+    document.getElementById("sapSearch").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); sapSearch(false); } });
 }
 
 function isDatabricksActive() {
