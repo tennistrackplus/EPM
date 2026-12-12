@@ -96,7 +96,7 @@
 
     function noConnError(m, mc) {
         return new Error(`El informe «${m.reportName}» usa la conexión ${mc.label || mc.provider}, que no está configurada en este equipo. `
-            + "Crea esa conexión en la pestaña Conexión (o reconecta el modelo) para poder refrescarlo o editarlo.");
+            + "Crea esa conexión en la pestaña Conexión, o reconecta el modelo con el botón 🔌 de «Modelo semántico», para poder refrescarlo o editarlo.");
     }
     function noSessionError(m, conn) {
         return new Error(`El informe «${m.reportName}» usa la conexión «${conn.name}» y no tiene sesión abierta. `
