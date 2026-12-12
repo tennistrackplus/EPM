@@ -320,9 +320,17 @@ function setSaving(isSaving, label) {
 // diálogo, para que lo escriba en EDIT_REPORT!G1 (este diálogo no tiene
 // acceso a Excel). El diálogo se queda a la espera: lo cierra el padre al
 // terminar, o nos avisa del error si falla (ver el handler más abajo).
-function sendContentToParentForG1(modelName, content) {
+// Huella FNV-1a del contenido (la misma que js/modelLink.js): versión del fichero de origen
+function dracoContentHash(str) {
+    let h = 0x811c9dc5;
+    const s = String(str === null || str === undefined ? "" : str);
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return ("0000000" + h.toString(16)).slice(-8);
+}
+
+function sendContentToParentForG1(modelName, content, savedTo) {
     setSaving(true, "Escribiendo en Excel…");
-    Office.context.ui.messageParent(JSON.stringify({ modelName, content }));
+    Office.context.ui.messageParent(JSON.stringify({ modelName, content, savedTo: savedTo || null }));
 }
 
 function initEvents() {
@@ -415,7 +423,8 @@ function initEvents() {
             return;
         }
 
-        sendContentToParentForG1(modelName, content);
+        // Guardado en el repositorio: el modelo vuelve a quedar vinculado a ese fichero (js/modelLink.js)
+        sendContentToParentForG1(modelName, content, { kind: "git", ref: { connectionId, path: fullPath }, version: dracoContentHash(content) });
 
     });
 

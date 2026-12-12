@@ -650,7 +650,11 @@ function initEvents() {
                 await new Promise(r => setTimeout(r, 4000));
             }
 
-            Office.context.ui.messageParent(JSON.stringify({ modelName, model }));
+            // Modelo de un repositorio global (Git): queda vinculado a su fichero (js/modelLink.js)
+            const origin = lkmlSelection.source === "server"
+                ? { kind: "git", ref: { connectionId: lkmlSelection.connectionId, path: lkmlSelection.path }, version: dracoContentHash(content) }
+                : null;
+            Office.context.ui.messageParent(JSON.stringify({ modelName, model, origin }));
 
         } catch (err) {
             console.error("Error al leer o generar el modelo semántico:", err);
@@ -703,6 +707,14 @@ function initEvents() {
 
     });
 
+}
+
+// Huella FNV-1a del contenido (la misma que js/modelLink.js): versión del fichero de origen
+function dracoContentHash(str) {
+    let h = 0x811c9dc5;
+    const s = String(str === null || str === undefined ? "" : str);
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return ("0000000" + h.toString(16)).slice(-8);
 }
 
 Office.onReady(async () => {

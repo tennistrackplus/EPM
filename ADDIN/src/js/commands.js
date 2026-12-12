@@ -3394,6 +3394,8 @@ async function actualizarInformeFixedCore(reportIdOverride) {
     const reportId = reportIdOverride !== undefined ? reportIdOverride : activeReportIdOrNull();
     // Conexión del informe: no se refresca si no es la suya (js/reportConnections.js)
     if (window.DracoReportConn) await window.DracoReportConn.check(reportId);
+    // Modelo vinculado: en el primer refresco de la sesión se relee su origen (js/modelLink.js)
+    if (window.DracoModelLink) await window.DracoModelLink.refreshIfLinked(reportId);
     // Posición = sus rangos con nombre (filas/columnas insertadas o borradas, también sin el complemento)
     await dracoSyncReportPositions(reportId);
     let sql;
@@ -4596,6 +4598,8 @@ async function actualizarInformeHybridCore(reportIdOverride) {
     const reportId = reportIdOverride !== undefined ? reportIdOverride : activeReportIdOrNull();
     // Conexión del informe: no se refresca si no es la suya (js/reportConnections.js)
     if (window.DracoReportConn) await window.DracoReportConn.check(reportId);
+    // Modelo vinculado: en el primer refresco de la sesión se relee su origen (js/modelLink.js)
+    if (window.DracoModelLink) await window.DracoModelLink.refreshIfLinked(reportId);
     // Posición = sus rangos con nombre (filas/columnas insertadas o borradas, también sin el complemento)
     await dracoSyncReportPositions(reportId);
     let built;
@@ -12100,6 +12104,8 @@ async function actualizarInformeCore(reportIdOverride) {
     const reportId = reportIdOverride !== undefined ? reportIdOverride : activeReportIdOrNull();
     // Conexión del informe: no se refresca si no es la suya (js/reportConnections.js)
     if (window.DracoReportConn) await window.DracoReportConn.check(reportId);
+    // Modelo vinculado: en el primer refresco de la sesión se relee su origen (js/modelLink.js)
+    if (window.DracoModelLink) await window.DracoModelLink.refreshIfLinked(reportId);
     // Posición = sus rangos con nombre (filas/columnas insertadas o borradas, también sin el complemento)
     await dracoSyncReportPositions(reportId);
     let sql;
@@ -12748,6 +12754,7 @@ async function actualizarTodosCore(concurrency, onlyIds) {
             if (dracoLinkMainId(reportId) !== null) continue;                     // vinculado: va con su principal
             // Conexión del informe: si no es la suya, este informe no se refresca (js/reportConnections.js)
             if (window.DracoReportConn) await window.DracoReportConn.check(reportId);
+            if (window.DracoModelLink) await window.DracoModelLink.refreshIfLinked(reportId);
             if (dracoLinkedOf(reportId).length) {
                 // Grupo vinculado: sus consultas se adelantan al lote paralelo
                 // (el grupo las recoge en su turno, ver DracoSqlPrefetch)
