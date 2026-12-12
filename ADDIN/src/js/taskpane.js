@@ -782,7 +782,14 @@ const TaskPaneApp = {
         try {
             if (btn) { btn.disabled = true; btn.innerText = "Refrescando todos…"; }
             this.setAutoStatus("Refrescando todos los informes…");
-            await window.ReportActions.actualizarTodos();
+            const summary = await window.ReportActions.actualizarTodos();
+            // Informes que no se han podido refrescar por su conexión (js/reportConnections.js)
+            const skipped = (summary && summary.skipped) || [];
+            if (skipped.length) {
+                this.setAutoStatus(`${skipped.length} informe(s) sin refrescar por su conexión`);
+                alert("No se han refrescado estos informes:\n\n" + skipped.map(x => "• " + x.name + ": " + x.reason).join("\n"));
+                return;
+            }
             this.setAutoStatus("Todos los informes actualizados ✓");
             setTimeout(() => {
                 const el = document.getElementById("autoStatus");
@@ -860,10 +867,10 @@ const TaskPaneApp = {
      */
     async editReportFromTaskpane() {
         const btn = document.getElementById("btnEditReport");
-        // Conexión del informe: no se edita si no es la suya (js/reportConnections.js)
+        // Conexión del informe: pasa a la suya; no se edita si no existe o no tiene sesión (js/reportConnections.js)
         if (window.DracoReportConn && this.currentReportId) {
             try {
-                window.DracoReportConn.check(this.currentReportId);
+                await window.DracoReportConn.check(this.currentReportId);
             } catch (connErr) {
                 this.setAutoStatus("Conexión del informe no disponible");
                 alert(connErr.message || String(connErr));
