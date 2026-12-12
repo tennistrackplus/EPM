@@ -3393,7 +3393,7 @@ async function actualizarInformeFixedCore(reportIdOverride) {
     await refreshDracoDiagnosticsFlag(); // Diagnóstico activo en este libro (EDIT_REPORT!AB1)
     const reportId = reportIdOverride !== undefined ? reportIdOverride : activeReportIdOrNull();
     // Conexión del informe: no se refresca si no es la suya (js/reportConnections.js)
-    if (window.DracoReportConn) window.DracoReportConn.check(reportId);
+    if (window.DracoReportConn) await window.DracoReportConn.check(reportId);
     // Posición = sus rangos con nombre (filas/columnas insertadas o borradas, también sin el complemento)
     await dracoSyncReportPositions(reportId);
     let sql;
@@ -4595,7 +4595,7 @@ async function dracoBuildHybridSQL(reportId) {
 async function actualizarInformeHybridCore(reportIdOverride) {
     const reportId = reportIdOverride !== undefined ? reportIdOverride : activeReportIdOrNull();
     // Conexión del informe: no se refresca si no es la suya (js/reportConnections.js)
-    if (window.DracoReportConn) window.DracoReportConn.check(reportId);
+    if (window.DracoReportConn) await window.DracoReportConn.check(reportId);
     // Posición = sus rangos con nombre (filas/columnas insertadas o borradas, también sin el complemento)
     await dracoSyncReportPositions(reportId);
     let built;
@@ -12099,7 +12099,7 @@ async function actualizarInformeCore(reportIdOverride) {
     await refreshDracoDiagnosticsFlag(); // Diagnóstico activo en este libro (EDIT_REPORT!AB1)
     const reportId = reportIdOverride !== undefined ? reportIdOverride : activeReportIdOrNull();
     // Conexión del informe: no se refresca si no es la suya (js/reportConnections.js)
-    if (window.DracoReportConn) window.DracoReportConn.check(reportId);
+    if (window.DracoReportConn) await window.DracoReportConn.check(reportId);
     // Posición = sus rangos con nombre (filas/columnas insertadas o borradas, también sin el complemento)
     await dracoSyncReportPositions(reportId);
     let sql;
@@ -12675,11 +12675,34 @@ async function runWithConcurrency(items, limit, worker) {
  * Un fallo en un informe concreto (SQL, consulta o pintado) no interrumpe
  * a los demás: se registra en consola y se sigue con el resto.
  */
-async function actualizarTodosCore(concurrency) {
+async function actualizarTodosCore(concurrency, onlyIds) {
+    // Por grupos de conexión (js/reportConnections.js): un grupo por motor, primero
+    // el de la conexión activa; antes de cada grupo se pasa a su conexión.
+    if (!onlyIds && window.DracoReportConn && window.ReportStore) {
+        const plan = window.DracoReportConn.planRefreshAll(window.ReportStore.listReports());
+        const summary = { refreshedGroups: 0, skipped: plan.skipped.slice() };
+        try {
+            for (const g of plan.groups) {
+                if (g.conn && !(await window.DracoReportConn.activate(g.conn))) {
+                    g.ids.forEach(id => {
+                        const r = window.ReportStore.getReport(id);
+                        summary.skipped.push({ id, name: (r && r.name) || String(id), reason: "la conexión «" + g.conn.name + "» no tiene sesión abierta" });
+                    });
+                    continue;
+                }
+                await actualizarTodosCore(concurrency, g.ids);
+                summary.refreshedGroups++;
+            }
+        } finally {
+            await window.DracoReportConn.restoreActive(plan.activeId);
+        }
+        summary.skipped.forEach(x => console.warn(`[Draco] Informe «${x.name}» sin refrescar: ${x.reason}.`));
+        return summary;
+    }
     await ensureDracoFnMode(); // EPM_VALUE del XLAM o DRACO.EPM_VALUE (una vez por sesión)
     await refreshDracoDiagnosticsFlag(); // Diagnóstico activo en este libro (EDIT_REPORT!AB1)
     if (!window.ReportStore) return;
-    const reports = window.ReportStore.listReports();
+    const reports = window.ReportStore.listReports().filter(r => !onlyIds || onlyIds.includes(r.id));
     if (!reports || reports.length === 0) return;
     const tRefreshStart = performance.now(); // TOTAL de extremo a extremo, ver más abajo
 
@@ -12724,7 +12747,7 @@ async function actualizarTodosCore(concurrency) {
             const reportId = r.id;
             if (dracoLinkMainId(reportId) !== null) continue;                     // vinculado: va con su principal
             // Conexión del informe: si no es la suya, este informe no se refresca (js/reportConnections.js)
-            if (window.DracoReportConn) window.DracoReportConn.check(reportId);
+            if (window.DracoReportConn) await window.DracoReportConn.check(reportId);
             if (dracoLinkedOf(reportId).length) {
                 // Grupo vinculado: sus consultas se adelantan al lote paralelo
                 // (el grupo las recoge en su turno, ver DracoSqlPrefetch)
@@ -12900,7 +12923,7 @@ async function actualizarTodosCore(concurrency) {
 
 async function actualizarTodos(event) {
     try {
-        await actualizarTodosCore();
+        return await actualizarTodosCore();
     } catch (error) {
         console.error("Error al actualizar todos los informes:", error);
         await surfaceErrorToSheet(error);
