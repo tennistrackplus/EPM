@@ -2712,6 +2712,8 @@ async function generateSemanticModelInExcel() {
         if (previous && previous.dracoPlanning === true && sameFact) toSave.dracoPlanning = true;
         // Modelo montado sobre una Metric View ajena: se conserva la marca
         if (previous && previous.metricView && sameFact) toSave.metricView = previous.metricView;
+        // Conexión del modelo (js/reportConnections.js): se conserva al guardar
+        if (previous && previous.connection) toSave.connection = previous.connection;
         await window.SemanticModelStore.saveModel(currentModel, toSave);
         smMarkSaved();
 

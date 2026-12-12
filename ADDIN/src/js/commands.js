@@ -3392,6 +3392,8 @@ async function actualizarInformeFixedCore(reportIdOverride) {
     await ensureDracoFnMode(); // EPM_VALUE del XLAM o DRACO.EPM_VALUE (una vez por sesión)
     await refreshDracoDiagnosticsFlag(); // Diagnóstico activo en este libro (EDIT_REPORT!AB1)
     const reportId = reportIdOverride !== undefined ? reportIdOverride : activeReportIdOrNull();
+    // Conexión del informe: no se refresca si no es la suya (js/reportConnections.js)
+    if (window.DracoReportConn) window.DracoReportConn.check(reportId);
     // Posición = sus rangos con nombre (filas/columnas insertadas o borradas, también sin el complemento)
     await dracoSyncReportPositions(reportId);
     let sql;
@@ -3492,6 +3494,8 @@ async function actualizarInformeFixedCore(reportIdOverride) {
         draco_perfMark(reportId, "══ TOTAL refresco completo ══", tRefreshStart);
         await endDracoPerfLog();
     }
+    // Conexión del informe: si su modelo aún no tenía, se guarda la activa (supuesta); js/reportConnections.js
+    if (window.DracoReportConn) await window.DracoReportConn.remember(reportId);
 }
 
 /**
@@ -4590,6 +4594,8 @@ async function dracoBuildHybridSQL(reportId) {
 
 async function actualizarInformeHybridCore(reportIdOverride) {
     const reportId = reportIdOverride !== undefined ? reportIdOverride : activeReportIdOrNull();
+    // Conexión del informe: no se refresca si no es la suya (js/reportConnections.js)
+    if (window.DracoReportConn) window.DracoReportConn.check(reportId);
     // Posición = sus rangos con nombre (filas/columnas insertadas o borradas, también sin el complemento)
     await dracoSyncReportPositions(reportId);
     let built;
@@ -4636,6 +4642,8 @@ async function actualizarInformeHybridCore(reportIdOverride) {
         draco_perfMark(reportId, "══ TOTAL refresco híbrido ══", tRefreshStart);
         await endDracoPerfLog();
     }
+    // Conexión del informe: si su modelo aún no tenía, se guarda la activa (supuesta); js/reportConnections.js
+    if (window.DracoReportConn) await window.DracoReportConn.remember(reportId);
 }
 
 /**
@@ -12090,6 +12098,8 @@ async function actualizarInformeCore(reportIdOverride) {
     await ensureDracoFnMode(); // EPM_VALUE del XLAM o DRACO.EPM_VALUE (una vez por sesión)
     await refreshDracoDiagnosticsFlag(); // Diagnóstico activo en este libro (EDIT_REPORT!AB1)
     const reportId = reportIdOverride !== undefined ? reportIdOverride : activeReportIdOrNull();
+    // Conexión del informe: no se refresca si no es la suya (js/reportConnections.js)
+    if (window.DracoReportConn) window.DracoReportConn.check(reportId);
     // Posición = sus rangos con nombre (filas/columnas insertadas o borradas, también sin el complemento)
     await dracoSyncReportPositions(reportId);
     let sql;
@@ -12181,6 +12191,8 @@ async function actualizarInformeCore(reportIdOverride) {
         draco_perfMark(reportId, "══ TOTAL refresco completo ══", tRefreshStart);
         await endDracoPerfLog();
     }
+    // Conexión del informe: si su modelo aún no tenía, se guarda la activa (supuesta); js/reportConnections.js
+    if (window.DracoReportConn) await window.DracoReportConn.remember(reportId);
 }
 
 /**
@@ -12711,6 +12723,8 @@ async function actualizarTodosCore(concurrency) {
         try {
             const reportId = r.id;
             if (dracoLinkMainId(reportId) !== null) continue;                     // vinculado: va con su principal
+            // Conexión del informe: si no es la suya, este informe no se refresca (js/reportConnections.js)
+            if (window.DracoReportConn) window.DracoReportConn.check(reportId);
             if (dracoLinkedOf(reportId).length) {
                 // Grupo vinculado: sus consultas se adelantan al lote paralelo
                 // (el grupo las recoge en su turno, ver DracoSqlPrefetch)
@@ -12842,6 +12856,7 @@ async function actualizarTodosCore(concurrency) {
                 await jsonTo3Matrices(context, job.json, job.reportId);
             });
             paintedCount++;
+            if (window.DracoReportConn) await window.DracoReportConn.remember(job.reportId);
         } catch (err) {
             console.error(`[Draco] Error pintando el informe "${job.reportName}":`, err);
         }
