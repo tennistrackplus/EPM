@@ -31,6 +31,7 @@
             height: 100%;
         }
         /* Modelo semántico de SAP (js/s4.js): solo lectura */
+        #view-modelo.sm-sap-ro #btnModelConnection { display: none !important; }
         #view-modelo.sm-sap-ro #btnGenerateModel,
         #view-modelo.sm-sap-ro #sapSearchBtn,
         #view-modelo.sm-sap-ro #btnViewFactData,
@@ -2260,6 +2261,7 @@
                     <button type="button" class="icon-btn" id="btnOpenLkmlModel" title="Abrir modelo semántico desde LookML (.lkml)" style="display:none;">📂 Abrir</button>
                     <button type="button" class="icon-btn" id="btnSaveLkmlModel" title="Guardar modelo semántico como LookML (.lkml)" style="display:none;">📤 LookML</button>
                     <button type="button" class="btn-generate" id="btnGenerateModel" title="Guardar modelo semántico en Excel">💾 Guardar</button>
+                    <button type="button" class="icon-btn" id="btnModelConnection" title="Conexión y tablas del modelo (reconectar, sustituir tablas, mover informes)">🔌</button>
                     <button type="button" class="icon-btn" id="btnNewModel" title="Crear nuevo modelo">+</button>
                     <button type="button" class="icon-btn danger" id="btnDeleteModel" title="Eliminar modelo">🗑</button>
                 </div>
@@ -2503,7 +2505,8 @@
     <script src="js/metricViewStore.js?v=20261120b"></script>
     <script src="js/lkmlOpenBridge.js?v=20261209sap2"></script>
     <script src="js/reportStore.js?v=20261120hier"></script>
-    <script src="js/reportConnections.js?v=20261212conn2"></script>
+    <script src="js/reportConnections.js?v=20261212conn3"></script>
+    <script src="js/modelConnectionPanel.js?v=20261212conn3"></script>
     <script src="js/filterRangeStore.js"></script>
     <script src="js/excelService.js?v=20261209sap5"></script>
     <script src="js/busyindicator.js?v=20261029j"></script>
