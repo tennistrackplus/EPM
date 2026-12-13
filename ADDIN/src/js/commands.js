@@ -2844,6 +2844,11 @@ async function dracoExecuteSQLInner(sql, billingProjectId) {
         return await SF.runQueryRaw(sql);
     }
 
+    // Excel / SharePoint: DuckDB en el propio panel, mismo formato de texto (ver MSX.runQueryRaw).
+    if (Provider.isSharePoint && Provider.isSharePoint()) {
+        return await MSX.runQueryRaw(sql);
+    }
+
     // BigQuery
     const token = BQ.getToken();
 

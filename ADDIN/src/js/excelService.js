@@ -370,6 +370,10 @@ async function executeSQLBigQuery(sql) {
     if (typeof Provider !== "undefined" && Provider.isSnowflake && Provider.isSnowflake()) {
         return await SF.runQueryRaw(sql);
     }
+    // Excel / SharePoint (DuckDB en el panel): mismo formato de texto que BigQuery.
+    if (typeof Provider !== "undefined" && Provider.isSharePoint && Provider.isSharePoint()) {
+        return await MSX.runQueryRaw(sql);
+    }
 
     // BigQuery
     const token = BQ.getToken();

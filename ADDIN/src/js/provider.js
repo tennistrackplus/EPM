@@ -11,13 +11,15 @@
  *   BigQuery:   proyecto > dataset > tabla   -> `p.d.t`
  *   Databricks: catálogo > esquema > tabla   -> `c`.`s`.`t`
  *   Snowflake:  base de datos > esquema > tabla -> BD.ESQ.TABLA
+ *   Excel / SharePoint (MSX, msExcelSource.js): sitio > libro o «Listas» > tabla,
+ *               consultado con DuckDB en el propio panel -> "msx|sitio|libro"."tabla"
  *
  * El motor activo es el de la conexión activa (Connections). En los
  * diálogos, que pueden no compartir localStorage con el panel, se usa el
  * que les pasó el panel al compartir la sesión (draco_session_provider).
  */
 const Provider = {
-    KNOWN: ["bigquery", "databricks", "snowflake"],
+    KNOWN: ["bigquery", "databricks", "snowflake", "sharepoint"],
 
     key() {
         try {
@@ -44,22 +46,30 @@ const Provider = {
     isSnowflake() {
         return this.key() === "snowflake";
     },
+    /** Excel / SharePoint (DuckDB en el panel, js/msExcelSource.js) */
+    isSharePoint() {
+        return this.key() === "sharepoint";
+    },
     /** Módulo de sesión del motor activo (misma interfaz en BQ, DBX y SF). */
     session() {
+        if (this.isSharePoint() && window.MSX) return window.MSX;
         if (this.isSnowflake() && window.SF) return window.SF;
         return this.isDatabricks() && window.DBX ? window.DBX : window.BQ;
     },
     label() {
+        if (this.isSharePoint()) return "Excel / SharePoint";
         if (this.isSnowflake()) return "Snowflake";
         return this.isDatabricks() ? "Databricks" : "BigQuery";
     },
     /** Etiqueta del primer nivel de la jerarquía de metadatos */
     level1Label() {
+        if (this.isSharePoint()) return "sitio";
         if (this.isSnowflake()) return "base de datos";
         return this.isDatabricks() ? "catálogo" : "proyecto";
     },
     /** Etiqueta del segundo nivel */
     level2Label() {
+        if (this.isSharePoint()) return "libro";
         return (this.isDatabricks() || this.isSnowflake()) ? "esquema" : "dataset";
     },
 
@@ -75,6 +85,7 @@ const Provider = {
 
     /** ¿Puede escribir (planificación)? En Databricks lo decide Unity Catalog. */
     canWrite() {
+        if (this.isSharePoint()) return false;
         if (this.isDatabricks()) return true;
         if (this.isSnowflake()) return false;   // planificación en Snowflake: pendiente
         return !(window.BQ && typeof BQ.canWriteBigQuery === "function") || BQ.canWriteBigQuery();
@@ -82,6 +93,8 @@ const Provider = {
 
     // Los tres motores admiten escapar los literales de texto con barra invertida.
     esc(v) {
+        // DuckDB no usa la barra invertida como escape: la comilla se dobla
+        if (this.isSharePoint()) return (v === null || v === undefined) ? "" : String(v).replace(/'/g, "''");
         return BQ.esc(v);
     },
 
@@ -91,6 +104,7 @@ const Provider = {
 
     /** Referencia totalmente cualificada a una tabla */
     qualify(c1, c2, table) {
+        if (this.isSharePoint() && window.MSX) return MSX.qualify(c1, c2, table);
         if (this.isDatabricks()) {
             const q = (x) => "`" + String(x).replace(/`/g, "``") + "`";
             return q(c1) + "." + q(c2) + "." + q(table);
@@ -184,6 +198,7 @@ const Provider = {
     },
 
     async _runQuery(sql, level1Id) {
+        if (this.isSharePoint()) return MSX.runQuerySql(sql);
         if (this.isSnowflake()) return SF.runQuerySql(sql);
         if (this.isDatabricks()) return DBX.runQuerySql(sql);
         // El "proyecto" usado para lanzar el job de BigQuery es el proyecto
@@ -199,6 +214,7 @@ const Provider = {
     // -----------------------------------------------------------
     /** Nivel 1: proyectos / catálogos. Devuelve [{id, label}] */
     async listLevel1() {
+        if (this.isSharePoint()) return MSX.listSites();
         if (this.isSnowflake()) {
             return (await SF.listDatabases()).map(id => ({ id, label: id }));
         }
@@ -214,6 +230,7 @@ const Provider = {
 
     /** Nivel 2: datasets / esquemas */
     async listLevel2(level1Id) {
+        if (this.isSharePoint()) return MSX.listLevel2(level1Id);
         if (this.isSnowflake()) {
             return (await SF.listSchemas(level1Id)).map(id => ({ id, label: id }));
         }
@@ -229,6 +246,7 @@ const Provider = {
 
     /** Tablas */
     async listTables(level1Id, level2Id) {
+        if (this.isSharePoint()) return MSX.listTables(level1Id, level2Id);
         if (this.isSnowflake()) {
             return (await SF.listTables(level1Id, level2Id)).map(id => ({ id, label: id }));
         }
@@ -244,6 +262,7 @@ const Provider = {
 
     /** Campos de una tabla: [{name, type}] con el tipo ya normalizado */
     async getTableFields(level1Id, level2Id, tableId) {
+        if (this.isSharePoint()) return MSX.getTableFields(level1Id, level2Id, tableId);
         if (this.isSnowflake()) return SF.getTableFields(level1Id, level2Id, tableId);
         if (this.isDatabricks()) return DBX.getTableFields(level1Id, level2Id, tableId);
         return BQ.getTableFields(level1Id, level2Id, tableId);

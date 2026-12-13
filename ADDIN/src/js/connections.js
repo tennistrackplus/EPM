@@ -22,12 +22,13 @@ const Connections = {
         bigquery: "BigQuery",
         databricks: "Databricks",
         snowflake: "Snowflake",
+        sharepoint: "Excel / SharePoint",   // tablas de Excel y listas de SharePoint con DuckDB (js/msExcelSource.js)
         sap: "SAP S/4HANA"      // conector aparte (js/s4.js): no cambia la conexión activa
     },
 
     // Proveedores con flujo de conexión implementado. Una conexión guardada
     // con otro proveedor (versiones anteriores) muestra "no disponible".
-    IMPLEMENTED_PROVIDERS: ["bigquery", "databricks", "snowflake", "sap"],
+    IMPLEMENTED_PROVIDERS: ["bigquery", "databricks", "snowflake", "sharepoint", "sap"],
 
     labelFor(providerKey) {
         return this.PROVIDER_LABELS[providerKey] || providerKey;

@@ -36,6 +36,7 @@
             case "bigquery": return "bigquery|" + lower(c.billingProjectId);
             case "databricks": return "databricks|" + hostOf(c.gatewayUrl);
             case "snowflake": return "snowflake|" + lower(c.account);
+            case "sharepoint": return "sharepoint|" + lower(c.tenant || "organizations");
             case "sap": return "sap|" + lower(c.serviceUrl).replace(/\/+$/, "") + "|" + lower(c.client);
             default: return lower(conn.provider) + "|" + lower(conn.id);
         }
@@ -46,7 +47,8 @@
         const label = (typeof Connections !== "undefined" && Connections.labelFor) ? Connections.labelFor(conn.provider) : conn.provider;
         const where = conn.provider === "bigquery" ? c.billingProjectId
             : conn.provider === "databricks" ? hostOf(c.gatewayUrl)
-            : conn.provider === "snowflake" ? c.account : "";
+            : conn.provider === "snowflake" ? c.account
+            : conn.provider === "sharepoint" ? (c.tenant || "") : "";
         return label + (where ? " · " + where : "");
     }
 
