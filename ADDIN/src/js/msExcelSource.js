@@ -9,7 +9,8 @@
  *
  * No depende de Office.js: el mismo módulo sirve en una web.
  *
- * Login: OAuth 2.0 + PKCE contra Microsoft Entra ID (cliente público,
+ * Login: OAuth 2.0 + PKCE contra Microsoft Entra ID con la app del cliente
+ * (su ID va en cada conexión; cliente público,
  * app registrada como "Single-page application"), igual que js/fabric.js.
  * Permisos delegados de Graph: Files.Read.All y Sites.Read.All.
  *
@@ -57,16 +58,14 @@ const MSX = {
         };
     },
 
+    /** ID de la app de Entra ID del cliente: siempre el de la conexión (cada cliente registra la suya) */
     clientIdFor(cfg) {
-        const c = this.normalizeConfig(cfg);
-        const dc = (typeof DracoConfig !== "undefined") ? DracoConfig : {};
-        return c.clientId || dc.msGraphClientId || dc.fabricClientId || "";
+        return this.normalizeConfig(cfg).clientId;
     },
 
     validateConfig(cfg) {
-        const id = this.clientIdFor(cfg);
-        if (!id || /^TU_/.test(id)) {
-            return "Falta el ID de aplicación (cliente) de Entra ID: indícalo en la conexión o en js/config.js (msGraphClientId).";
+        if (!this.clientIdFor(cfg)) {
+            return "Indica el ID de aplicación (cliente) de la app de Entra ID del cliente.";
         }
         return null;
     },
@@ -85,8 +84,7 @@ const MSX = {
     },
 
     tenantSegment() {
-        const dc = (typeof DracoConfig !== "undefined") ? DracoConfig : {};
-        return this.getConfig().tenant || dc.msGraphTenant || "organizations";
+        return this.getConfig().tenant || "organizations";
     },
 
     authorizeUrl() {

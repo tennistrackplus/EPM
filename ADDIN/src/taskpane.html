@@ -2222,9 +2222,9 @@
                                 <label for="msxTenant" style="margin-top:10px;">Tenant de Microsoft Entra ID (opcional)</label>
                                 <input type="text" id="msxTenant" placeholder="contoso.onmicrosoft.com o GUID" autocomplete="off">
                                 <span class="hint">Vacío = cualquier cuenta de trabajo o escuela.</span>
-                                <label for="msxClientId" style="margin-top:10px;">ID de aplicación (cliente) (opcional)</label>
-                                <input type="text" id="msxClientId" placeholder="Vacío = la app de Draco" autocomplete="off">
-                                <span class="hint">App de Entra ID de tipo «Single-page application» con los permisos delegados de Microsoft Graph Files.Read.All y Sites.Read.All. No es un secreto.</span>
+                                <label for="msxClientId" style="margin-top:10px;">ID de aplicación (cliente)</label>
+                                <input type="text" id="msxClientId" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off">
+                                <span class="hint">App de Entra ID del cliente, de tipo «Single-page application», con los permisos delegados de Microsoft Graph Files.Read.All y Sites.Read.All y la URI de redirección https://draco-epm.es/ADDIN/src/auth-callback-fabric.html. No es un secreto.</span>
                                 <span class="hint">Se usan las tablas de Excel (Insertar &gt; Tabla) de los libros de OneDrive y SharePoint, y las listas de SharePoint, con tus permisos. Los datos se leen una vez por sesión y solo se guardan en la memoria del panel; las consultas se ejecutan aquí mismo, sin pasarela.</span>
                             </div>
                         </div>
@@ -2509,11 +2509,11 @@
     
     </div>
 
-    <script src="js/config.js?v=20261213msx"></script>
+    <script src="js/config.js?v=20261214cid"></script>
     <script src="js/bigquery.js?v=20261213msx"></script>
     <script src="js/databricks.js?v=20261120mv2"></script>
     <script src="js/snowflake.js?v=20261126sf"></script>
-    <script src="js/msExcelSource.js?v=20261213msx"></script>
+    <script src="js/msExcelSource.js?v=20261214cid"></script>
     <script src="js/google-auth.js?v=20261029j"></script>
     <script src="js/gcsExport.js?v=20261029j"></script>
     <script src="js/gcsSaveBridge.js?v=20261108d"></script>
