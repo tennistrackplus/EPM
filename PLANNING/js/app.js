@@ -146,11 +146,18 @@ const Draco = {
         try {
             const exists = await Provider.containerExists(datasetId);
             if (exists) {
-                UI.toast(`El dataset/esquema ${datasetId} ya existe. Elige otro nombre.`, "error");
-                return;
+                // Ya existe: se pregunta si se usa ese dataset/esquema (no se crea ni se borra nada en él)
+                const usedBy = (this.projects || []).find(p => String(p.DATASET || "").toLowerCase() === datasetId.toLowerCase());
+                const ok = await UI.confirm(
+                    "Dataset/esquema existente",
+                    `El dataset/esquema <strong>${UI.escapeHtml(datasetId)}</strong> ya existe.`
+                    + (usedBy ? ` Lo usa también el proyecto <strong>${UI.escapeHtml(usedBy.PROYECTO)}</strong>.` : "")
+                    + ` ¿Quieres crear el proyecto usando ese dataset/esquema? No se borra nada de lo que ya contiene.`
+                );
+                if (!ok) return;
+            } else {
+                await Provider.createContainer(datasetId, desc);
             }
-
-            await Provider.createContainer(datasetId, desc);
 
             const projectId = Provider.newId();
             const sql = `INSERT INTO ${Provider.qualifyControl("PROYECTOS")}

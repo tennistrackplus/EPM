@@ -24,7 +24,9 @@ const DimensionData = {
         this.project = project;
         this.dim = dim;
         this.fields = Dimensions.parseFields(dim).map(f => ({ ...f, colId: Provider.toIdentifier(f.name) }));
-        this.fullTable = Provider.qualify(project.DATASET, dim.TABLA);
+        this.fullTable = Provider.dimTable(project, dim);
+        // Dimensión vinculada a una tabla que ya existía: solo lectura
+        this.readOnly = Provider.isLinkedDim(dim);
         this.rows = []; // array de objetos { __uid, COLID: valor, ... }
         this.selected = new Set();  // __uid de las filas seleccionadas
         this.colFilters = {};       // colId -> término de filtro (filtro por columna, bajo la cabecera)
@@ -68,6 +70,12 @@ const DimensionData = {
             </div>`;
 
         document.getElementById("btnCloseValuesModal").addEventListener("click", () => this.close());
+        if (this.readOnly) {
+            // Tabla vinculada: solo se consulta y se exporta
+            ["btnAddRow", "btnImportFile", "btnDeleteSelected", "btnSaveValues"].forEach(id => { const b = document.getElementById(id); if (b) b.style.display = "none"; });
+            const sub = overlay.querySelector(".modal-subtitle");
+            if (sub) sub.textContent += " · vinculada (solo lectura)";
+        }
         document.getElementById("btnAddRow").addEventListener("click", () => { this.syncRowsFromDom(); this.addEmptyRow(); this.renderGrid(); });
         document.getElementById("btnExportCsv").addEventListener("click", () => this.exportCsv());
         document.getElementById("btnExportXlsx").addEventListener("click", () => this.exportXlsx());
@@ -93,7 +101,8 @@ const DimensionData = {
     async loadData() {
         const wrap = document.getElementById("valuesGridWrap");
         try {
-            const cols = this.fields.map(f => f.colId).join(", ");
+            // Alias = colId: en una tabla vinculada las columnas pueden no estar en mayúsculas
+            const cols = this.fields.map(f => `${f.colId} AS ${f.colId}`).join(", ");
             const sql = `SELECT ${cols} FROM ${this.fullTable} LIMIT ${this.MAX_ROWS_LOAD}`;
             const data = await Provider.runQuery(sql);
             this.rows = data.map(r => ({ ...r, __uid: this.nextUid() }));
@@ -189,7 +198,7 @@ const DimensionData = {
                 <tr data-uid="${row.__uid}" class="${this.selected.has(row.__uid) ? "row-selected" : ""}">
                     <td class="values-col-check"><input type="checkbox" class="row-select" data-uid="${row.__uid}" ${this.selected.has(row.__uid) ? "checked" : ""}></td>
                     ${this.fields.map((f, cIdx) => `
-                        <td><input type="text" data-col-idx="${cIdx}" data-col="${f.colId}" value="${UI.escapeHtml(row[f.colId] ?? "")}"></td>
+                        <td><input type="text" data-col-idx="${cIdx}" data-col="${f.colId}" value="${UI.escapeHtml(row[f.colId] ?? "")}"${this.readOnly ? " readonly" : ""}></td>
                     `).join("")}
                     <td class="values-row-remove"><button type="button" data-remove-uid="${row.__uid}" title="Eliminar fila">✕</button></td>
                 </tr>
@@ -622,6 +631,7 @@ const DimensionData = {
     },
 
     async save() {
+        if (this.readOnly) return;   // tabla vinculada: solo lectura
         this.syncRowsFromDom();
 
         const keyCols = this.fields.filter(f => f.key).map(f => f.colId);

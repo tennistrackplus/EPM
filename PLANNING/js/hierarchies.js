@@ -20,7 +20,7 @@ const Hierarchies = {
         this.dim = dim;
         this.onBack = onBack;
         this.fields = Dimensions.parseFields(dim).map(f => ({ ...f, colId: Provider.toIdentifier(f.name) }));
-        this.fullTable = Provider.qualify(project.DATASET, dim.TABLA);
+        this.fullTable = Provider.dimTable(project, dim);
 
         container.innerHTML = `
             <div class="module-header">
@@ -200,7 +200,8 @@ const Hierarchies = {
         box.innerHTML = `<span class="spinner"></span>`;
         try {
             const cols = this.editLevels.join(", ");
-            const sql = `SELECT DISTINCT ${cols} FROM ${this.fullTable} ORDER BY ${cols} LIMIT 300`;
+            // Alias = nombre del nivel: en una tabla vinculada las columnas pueden no estar en mayúsculas
+            const sql = `SELECT DISTINCT ${this.editLevels.map(c => `${c} AS ${c}`).join(", ")} FROM ${this.fullTable} ORDER BY ${cols} LIMIT 300`;
             const rows = await Provider.runQuery(sql);
             box.innerHTML = rows.length
                 ? this.buildTreeHtml(rows, this.editLevels, 0)

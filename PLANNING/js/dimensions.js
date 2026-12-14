@@ -55,10 +55,10 @@ const Dimensions = {
                                 <tr>
                                     <td><strong>${UI.escapeHtml(d[this.NAME_COL])}</strong></td>
                                     <td>${UI.escapeHtml(d.DESCRIPCION || "—")}</td>
-                                    <td><span class="table-tag">${UI.escapeHtml(d.TABLA)}</span></td>
+                                    <td><span class="table-tag">${UI.escapeHtml(d.TABLA)}</span>${Provider.isLinkedDim(d) ? ` <span class="table-tag" title="Vinculada a una tabla existente: solo lectura">🔗 vinculada</span>` : ""}</td>
                                     <td>
                                         <div class="row-actions">
-                                            <button data-values="${d[this.ID_COL]}" title="Actualizar valores">▤</button>
+                                            <button data-values="${d[this.ID_COL]}" title="${Provider.isLinkedDim(d) ? "Ver valores (solo lectura)" : "Actualizar valores"}">▤</button>
                                             <button data-hier="${d[this.ID_COL]}" title="Jerarquías">⛓</button>
                                             <button data-edit="${d[this.ID_COL]}" title="Editar">✎</button>
                                             <button data-del="${d[this.ID_COL]}" class="danger" title="Eliminar">🗑</button>
@@ -92,8 +92,13 @@ const Dimensions = {
         let allFields = editing ? this.parseFields(editing) : [];
         const keyField = allFields.find(f => f.__isPrimaryName) || allFields[0] || { type: "STRING" };
         const attributes = allFields.filter(f => f !== keyField);
+        // Dimensión vinculada a una tabla existente ("dataset.tabla" en TABLA)
+        const linkParts = editing && Provider.isLinkedDim(editing) ? Provider.dimTableParts(this.project, editing) : null;
 
         const result = await UI.openDimensionFormModal({
+            project: this.project,
+            link: linkParts ? { dataset: linkParts.dataset, table: linkParts.table, idColumn: keyField.name } : null,
+            linkEditable: !editing,
             title: editing ? `Editar dimensión: ${editing[this.NAME_COL]}` : "Nueva dimensión",
             name: editing ? editing[this.NAME_COL] : "",
             description: editing ? (editing.DESCRIPCION || "") : "",
@@ -106,16 +111,28 @@ const Dimensions = {
         await this.save(editing, result);
     },
 
-    async save(editing, { name, description, keyType, attributes }) {
+    async save(editing, { name, description, keyType, attributes, link }) {
         const ident = Provider.toIdentifier(name);
         if (!ident) {
             UI.toast("El nombre de la dimensión no es válido.", "error");
             return;
         }
-        const tableName = `${DracoConfig.prefix}${ident}`;
+        // Vinculada: la tabla ya existe en otro dataset y NO se toca (solo lectura).
+        // TABLA guarda "dataset.tabla" y la clave es la columna ID elegida.
+        let tableName = `${DracoConfig.prefix}${ident}`;
+        let keyField = { name: ident, type: keyType, key: true, __isPrimaryName: true };
+        if (link) {
+            try {
+                tableName = `${Provider.ident(link.dataset, "dataset")}.${Provider.ident(link.table, "tabla")}`;
+                Provider.ident(link.idColumn, "columna");
+            } catch (e) {
+                UI.toast(e.message, "error");
+                return;
+            }
+            keyField = { name: link.idColumn, type: keyType, key: true, __isPrimaryName: true };
+        }
 
-        // La clave principal siempre es el propio nombre de la dimensión.
-        const keyField = { name: ident, type: keyType, key: true, __isPrimaryName: true };
+        // La clave principal es el propio nombre de la dimensión (o la columna ID si está vinculada).
         const allFields = [keyField, ...attributes];
 
         // Nombres físicos (identificador) + tipo, para sincronizar columnas
@@ -127,7 +144,8 @@ const Dimensions = {
             // datos ya cargados en la dimensión cada vez que se edita.
             // Se sincronizan las columnas físicas (se añaden las nuevas,
             // se quitan las eliminadas) preservando los datos del resto.
-            await Provider.syncTableColumns(this.project.DATASET, tableName, physicalFields);
+            // En una dimensión vinculada no se toca la tabla.
+            if (!link) await Provider.syncTableColumns(this.project.DATASET, tableName, physicalFields);
 
             const camposJson = JSON.stringify(allFields).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 
@@ -160,14 +178,18 @@ const Dimensions = {
         const dim = this.list.find(d => d[this.ID_COL] === id);
         if (!dim) return;
 
+        const linked = Provider.isLinkedDim(dim);
         const ok = await UI.confirm(
             "Eliminar dimensión",
-            `Se eliminará la dimensión <strong>${UI.escapeHtml(dim[this.NAME_COL])}</strong> y su tabla <strong>${dim.TABLA}</strong> con todos sus datos.`
+            linked
+                ? `Se eliminará la dimensión <strong>${UI.escapeHtml(dim[this.NAME_COL])}</strong>. Su tabla vinculada <strong>${UI.escapeHtml(dim.TABLA)}</strong> no se borra.`
+                : `Se eliminará la dimensión <strong>${UI.escapeHtml(dim[this.NAME_COL])}</strong> y su tabla <strong>${dim.TABLA}</strong> con todos sus datos.`
         );
         if (!ok) return;
 
         try {
-            await Provider.runQuery(`DROP TABLE IF EXISTS ${Provider.qualify(this.project.DATASET, dim.TABLA)}`);
+            // Una tabla vinculada no es de Draco: nunca se borra
+            if (!linked) await Provider.runQuery(`DROP TABLE IF EXISTS ${Provider.qualify(this.project.DATASET, dim.TABLA)}`);
             await Provider.runQuery(`DELETE FROM ${Provider.qualifyControl(this.TABLE)} WHERE ${this.ID_COL} = '${Provider.esc(id)}'`);
             const delHier = `DELETE FROM ${Provider.qualifyControl("JERARQUIAS")} WHERE DIMENSION_ID = '${Provider.esc(id)}'`;
             await Provider.runQuery(delHier);

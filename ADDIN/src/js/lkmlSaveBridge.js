@@ -67,6 +67,12 @@
                         return;
                     }
 
+                    // Guardado en un repositorio global: el modelo vuelve a quedar vinculado (js/modelLink.js)
+                    if (payload.savedTo && payload.savedTo.kind === "git" && payload.modelName && window.DracoModelLink) {
+                        try { await window.DracoModelLink.relink(payload.modelName, "git", payload.savedTo.ref, payload.savedTo.version); }
+                        catch (e) { console.warn("[Draco] No se pudo volver a vincular el modelo:", e); }
+                    }
+
                     try {
                         await Excel.run(async (context) => {
                             const sheet = context.workbook.worksheets.getItem("EDIT_REPORT");

@@ -93,7 +93,7 @@ const LkmlExport = {
             const dimId = this.sanitize(dim.name);
             if (!dimId) return;
 
-            const dimTable = this.qualifiedTable(meta.database, meta.schema, dim.table);
+            const dimTable = this.qualifiedTable(meta.database, dim.schema || meta.schema, dim.table);
             const attributes = dim.attributes || [];
 
             lines.push(`view: ${dimId} {`);

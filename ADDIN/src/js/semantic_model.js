@@ -2714,6 +2714,8 @@ async function generateSemanticModelInExcel() {
         if (previous && previous.metricView && sameFact) toSave.metricView = previous.metricView;
         // Conexión del modelo (js/reportConnections.js): se conserva al guardar
         if (previous && previous.connection) toSave.connection = previous.connection;
+        // Modelo vinculado (js/modelLink.js): un cambio a mano lo desvincula de su origen
+        if (previous && previous.origin) toSave.origin = Object.assign({}, previous.origin, { linked: false });
         await window.SemanticModelStore.saveModel(currentModel, toSave);
         smMarkSaved();
 
@@ -2754,6 +2756,14 @@ async function smPublishMetricView(modelName, model) {
         showToast("Creando la Metric View en Databricks…", "success", 6000);
         const full = await window.DracoMetricView.publish(modelName, model);
         showToast(`Metric View ${full} actualizada en Databricks.`, "success", 6000);
+        // Guardado en su origen (su propia Metric View): vuelve a quedar vinculado (js/modelLink.js)
+        const o = model.origin;
+        if (window.DracoModelLink && o && o.kind === "dbxMetricView" && o.ref) {
+            const norm = v => String(v || "").replace(/[`"]/g, "").toLowerCase();
+            if (norm(full) === norm([o.ref.catalog, o.ref.schema, o.ref.view].join("."))) {
+                await window.DracoModelLink.relink(modelName, "dbxMetricView", o.ref, "");
+            }
+        }
     } catch (err) {
         console.error("No se pudo crear la Metric View:", err);
         showToast("Modelo guardado, pero no se pudo crear la Metric View en Databricks: " + err.message, "error", 9000);

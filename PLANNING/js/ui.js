@@ -272,7 +272,7 @@ const UI = {
      * también se pueden marcar como clave (para claves compuestas).
      * Devuelve una Promise<{name, description, keyType, attributes}|null>.
      */
-    openDimensionFormModal({ title, name = "", description = "", keyType = "STRING", attributes = [], nameEditable = true }) {
+    openDimensionFormModal({ title, name = "", description = "", keyType = "STRING", attributes = [], nameEditable = true, project = null, link = null, linkEditable = false }) {
         return new Promise((resolve) => {
             let overlay = document.getElementById("dimFormModal");
             if (!overlay) {
@@ -295,6 +295,17 @@ const UI = {
                             <div class="form-group">
                                 <label>Descripción</label>
                                 <textarea id="dimFormDesc" rows="2"></textarea>
+                            </div>
+                            <div class="form-group" id="dimFormLinkWrap">
+                                <label style="display:flex; align-items:center; gap:8px; font-weight:normal; cursor:pointer;">
+                                    <input type="checkbox" id="dimFormLinkToggle"> Vincular a una tabla existente
+                                </label>
+                                <div class="form-row" id="dimFormLinkBox" style="display:none;">
+                                    <div class="form-group"><label>Dataset</label><select id="dimFormLinkDataset"></select></div>
+                                    <div class="form-group"><label>Tabla</label><select id="dimFormLinkTable"></select></div>
+                                    <div class="form-group"><label>Campo ID</label><select id="dimFormLinkId"></select></div>
+                                </div>
+                                <p class="form-hint" id="dimFormLinkHint" style="display:none;">La tabla es de solo lectura: Draco no la modifica ni la borra. Quita con ✕ las columnas que no quieras como atributos y marca 🏷 la de texto.</p>
                             </div>
                             <div class="key-field-box">
                                 <div class="key-field-box-info">
@@ -337,18 +348,136 @@ const UI = {
                 const ident = Provider.toIdentifier(nameInput.value) || "…";
                 keyPreview.textContent = ident;
             };
-            nameInput.oninput = updateKeyPreview;
+            nameInput.oninput = () => { if (!overlay.querySelector("#dimFormLinkToggle").checked) updateKeyPreview(); };
 
-            const addRow = (f) => rowsContainer.appendChild(UI._fieldRow(f, { showKey: true, showDesc: true }));
+            // ---- Vincular a una tabla existente (dataset del proyecto GCP > tabla > campo ID) ----
+            const linkWrap = overlay.querySelector("#dimFormLinkWrap");
+            const linkToggle = overlay.querySelector("#dimFormLinkToggle");
+            const linkBox = overlay.querySelector("#dimFormLinkBox");
+            const linkHint = overlay.querySelector("#dimFormLinkHint");
+            const dsSel = overlay.querySelector("#dimFormLinkDataset");
+            const tbSel = overlay.querySelector("#dimFormLinkTable");
+            const idSel = overlay.querySelector("#dimFormLinkId");
+            const keyHint = overlay.querySelector(".key-field-hint");
+            const addFieldBtn = overlay.querySelector("#dimFormAddField");
+            let linkCols = [];   // [{name, type}] columnas de la tabla vinculada
+            const isLinked = () => linkToggle.checked;
+            const opts = (list, sel) => list.map(v => `<option value="${UI.escapeHtml(v)}" ${v === sel ? "selected" : ""}>${UI.escapeHtml(v)}</option>`).join("");
+
+            // Fila de atributo de una tabla vinculada: el nombre es un desplegable con sus columnas y el tipo es el de la columna
+            const linkedRow = (f) => {
+                const row = UI._fieldRow({ name: "", type: f.type, key: false, isDescription: !!f.isDescription }, { showKey: true, showDesc: true });
+                const sel = document.createElement("select");
+                sel.className = "f-name";
+                sel.innerHTML = opts(linkCols.map(c => c.name), f.name);
+                row.querySelector(".f-name").replaceWith(sel);
+                const typeSel = row.querySelector(".f-type");
+                const syncType = () => { const c = linkCols.find(x => x.name === sel.value); if (c) typeSel.value = c.type; };
+                syncType();
+                typeSel.disabled = true;
+                sel.addEventListener("change", syncType);
+                const keyBox = row.querySelector(".f-key");
+                if (keyBox) keyBox.style.visibility = "hidden";
+                return row;
+            };
+            const addRow = (f) => rowsContainer.appendChild(isLinked() ? linkedRow(f || {}) : UI._fieldRow(f, { showKey: true, showDesc: true }));
+
+            const usedNames = () => Array.from(rowsContainer.querySelectorAll(".f-name")).map(e => e.value);
+            const fillLinkedRows = (keep) => {
+                rowsContainer.innerHTML = "";
+                const list = keep ? keep.filter(a => linkCols.some(c => c.name === a.name)) : linkCols.filter(c => c.name !== idSel.value);
+                list.forEach(a => addRow({ name: a.name, type: (linkCols.find(c => c.name === a.name) || {}).type, isDescription: !!a.isDescription }));
+            };
+            const updateLinkedKey = () => {
+                const c = linkCols.find(x => x.name === idSel.value);
+                keyPreview.textContent = idSel.value || "…";
+                if (c) keyTypeSelect.value = c.type;
+                // La columna ID no puede ser además atributo
+                rowsContainer.querySelectorAll(".field-row").forEach(r => { if (r.querySelector(".f-name").value === idSel.value) r.remove(); });
+            };
+            const loadColumns = async (keep) => {
+                linkCols = []; idSel.innerHTML = ""; rowsContainer.innerHTML = "";
+                if (!dsSel.value || !tbSel.value) return;
+                idSel.innerHTML = `<option>Cargando...</option>`;
+                try {
+                    const cols = await Provider.listColumns(dsSel.value, tbSel.value);
+                    // Solo columnas con nombre de identificador simple (las que Draco puede usar en una SQL)
+                    linkCols = cols.filter(c => Provider.IDENT_RE.test(c.name)).map(c => ({ name: c.name, type: Provider.canonicalType(c.type) }));
+                    const skipped = cols.length - linkCols.length;
+                    if (skipped) UI.toast(`${skipped} columna(s) con nombres no admitidos (espacios, guiones...) no se pueden usar.`, "info");
+                } catch (err) {
+                    UI.toast("No se pudieron leer las columnas: " + err.message, "error");
+                }
+                const idVal = (link && link.idColumn && linkCols.some(c => c.name === link.idColumn)) ? link.idColumn : (linkCols[0] || {}).name;
+                idSel.innerHTML = opts(linkCols.map(c => c.name), idVal);
+                fillLinkedRows(keep);
+                updateLinkedKey();
+            };
+            const loadTables = async (selTable) => {
+                tbSel.innerHTML = `<option>Cargando...</option>`;
+                let tables = [];
+                try { tables = dsSel.value ? await Provider.listTablesInContainer(Provider.ident(dsSel.value, "dataset")) : []; }
+                catch (err) { UI.toast("No se pudieron leer las tablas: " + err.message, "error"); }
+                tbSel.innerHTML = `<option value="">— Elige una tabla —</option>` + opts(tables, selTable);
+            };
+            const applyLinkMode = async () => {
+                const on = isLinked();
+                linkBox.style.display = on ? "" : "none";
+                linkHint.style.display = on ? "" : "none";
+                keyTypeSelect.disabled = on;
+                keyHint.textContent = on ? "Columna ID de la tabla vinculada." : "Se crea automáticamente con el nombre de la dimensión.";
+                rowsContainer.innerHTML = "";
+                if (!on) { updateKeyPreview(); return; }
+                keyPreview.textContent = "…";
+                if (!dsSel.options.length) {
+                    dsSel.innerHTML = `<option>Cargando...</option>`;
+                    let ds = [];
+                    try { ds = await Provider.listContainers(); } catch (err) { UI.toast("No se pudieron leer los datasets: " + err.message, "error"); }
+                    dsSel.innerHTML = `<option value="">— Elige un dataset —</option>` + opts(ds, link ? link.dataset : (project && project.DATASET));
+                }
+                if (link) {
+                    await loadTables(link.table);
+                    await loadColumns(attributes);
+                } else if (dsSel.value) {
+                    await loadTables(null);
+                }
+            };
+            dsSel.onchange = async () => { await loadTables(null); await loadColumns(null); };
+            tbSel.onchange = () => loadColumns(null);
+            idSel.onchange = () => {
+                // La que deja de ser ID vuelve a la lista de atributos
+                const prevId = keyPreview.textContent;
+                if (prevId && prevId !== idSel.value && linkCols.some(c => c.name === prevId) && !usedNames().includes(prevId)) addRow({ name: prevId });
+                updateLinkedKey();
+            };
+            linkToggle.onchange = applyLinkMode;
+
+            // Solo al crear (o al editar una ya vinculada, sin poder cambiar la tabla)
+            linkWrap.style.display = (linkEditable || link) ? "" : "none";
+            linkToggle.checked = !!link;
+            linkToggle.disabled = !linkEditable;
+            dsSel.innerHTML = ""; tbSel.innerHTML = ""; idSel.innerHTML = "";
+            dsSel.disabled = tbSel.disabled = idSel.disabled = !linkEditable;
+            keyTypeSelect.disabled = !!link;
+            keyHint.textContent = link ? "Columna ID de la tabla vinculada." : "Se crea automáticamente con el nombre de la dimensión.";
+            linkBox.style.display = link ? "" : "none";
+            linkHint.style.display = link ? "" : "none";
+
             rowsContainer.innerHTML = "";
-            attributes.forEach(a => addRow(a));
+            if (!link) attributes.forEach(a => addRow(a));
 
             overlay.querySelector("#dimFormTitle").textContent = title;
             nameInput.value = name;
             nameInput.disabled = !nameEditable;
             overlay.querySelector("#dimFormDesc").value = description;
-            overlay.querySelector("#dimFormAddField").onclick = () => addRow();
+            addFieldBtn.onclick = () => {
+                if (!isLinked()) return addRow();
+                const free = linkCols.find(c => c.name !== idSel.value && !usedNames().includes(c.name));
+                if (!free) { UI.toast("Ya están todas las columnas de la tabla.", "info"); return; }
+                addRow({ name: free.name });
+            };
             updateKeyPreview();
+            if (link) applyLinkMode();
 
             overlay.classList.add("visible");
             setTimeout(() => nameInput.focus(), 50);
@@ -366,11 +495,31 @@ const UI = {
                     UI.toast("Indica un nombre para la dimensión.", "error");
                     return;
                 }
+                let linkResult = null;
+                if (isLinked()) {
+                    if (!dsSel.value || !tbSel.value || !idSel.value || !linkCols.length) {
+                        UI.toast("Elige el dataset, la tabla y el campo ID de la tabla vinculada.", "error");
+                        return;
+                    }
+                    linkResult = { dataset: dsSel.value, table: tbSel.value, idColumn: idSel.value };
+                }
+                const attrs = UI._readFieldRows(rowsContainer);
+                if (linkResult) {
+                    // Atributos sin repetir y sin la columna ID; el tipo, el de la columna
+                    const seen = new Set();
+                    for (const a of attrs) {
+                        if (seen.has(a.name)) { UI.toast(`La columna ${a.name} está repetida.`, "error"); return; }
+                        seen.add(a.name);
+                        a.key = false;
+                        const c = linkCols.find(x => x.name === a.name); if (c) a.type = c.type;
+                    }
+                }
                 cleanup({
                     name: nameVal,
                     description: overlay.querySelector("#dimFormDesc").value.trim(),
                     keyType: keyTypeSelect.value,
-                    attributes: UI._readFieldRows(rowsContainer)
+                    attributes: linkResult ? attrs.filter(a => a.name !== linkResult.idColumn) : attrs,
+                    link: linkResult
                 });
             };
         });
@@ -1423,7 +1572,7 @@ const UI = {
             overlay.querySelector("#dimValPickerClose").onclick = () => { overlay.classList.remove("visible"); resolve(null); };
 
             try {
-                const fullTable = Provider.qualify(project.DATASET, dim.TABLA);
+                const fullTable = Provider.dimTable(project, dim);
                 const col = Provider.ident(keyCol, "columna");
                 const rows = await Provider.runQuery(`SELECT DISTINCT ${col} AS V FROM ${fullTable} ORDER BY ${col} LIMIT 5000`);
                 allValues = rows.map(r => String(r.V));
@@ -2218,7 +2367,7 @@ const UI = {
                 const descAttr = dimFields.find(f => f.isDescription);
                 const keyCol = Provider.toIdentifier(key ? key.name : dim.DIMENSION);
                 const descCol = descAttr ? Provider.toIdentifier(descAttr.name) : null;
-                const table = Provider.qualify(project.DATASET, dim.TABLA);
+                const table = Provider.dimTable(project, dim);
 
                 let whereClause = "";
                 if (validation.type === "HIER") {
