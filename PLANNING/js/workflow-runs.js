@@ -320,8 +320,8 @@ const WorkflowRuns = {
                     } else {
                         const dim = Workflows.dimensionById(step.driver.dimensionId);
                         if (dim) {
-                            const keyCol = Provider.toIdentifier(dim.DIMENSION);
-                            const fullTable = Provider.qualify(this.project.DATASET, dim.TABLA);
+                            const keyCol = Provider.dimKeyColumn(dim);
+                            const fullTable = Provider.dimTable(this.project, dim);
                             const rows = await Provider.runQuery(`SELECT DISTINCT ${keyCol} AS V FROM ${fullTable} ORDER BY ${keyCol} LIMIT 5000`);
                             valores = rows.length ? rows.map(r => String(r.V)) : [null];
                         }
@@ -540,8 +540,8 @@ const WorkflowRuns = {
                     const dim = Workflows.dimensionById(step.driver.dimensionId);
                     if (dim) {
                         try {
-                            const keyCol = Provider.toIdentifier(dim.DIMENSION);
-                            const fullTable = Provider.qualify(this.project.DATASET, dim.TABLA);
+                            const keyCol = Provider.dimKeyColumn(dim);
+                            const fullTable = Provider.dimTable(this.project, dim);
                             const rows = await Provider.runQuery(`SELECT DISTINCT ${keyCol} AS V FROM ${fullTable} ORDER BY ${keyCol} LIMIT 5000`);
                             valores = rows.length ? rows.map(r => String(r.V)) : [null];
                         } catch (e) { valores = [null]; }
@@ -805,14 +805,16 @@ const WorkflowRuns = {
         if (!codes.length) return;
 
         try {
-            const keyCol = Provider.toIdentifier(dim.DIMENSION);
-            const fullTable = Provider.qualify(this.project.DATASET, dim.TABLA);
+            const keyCol = Provider.dimKeyColumn(dim);
+            const fullTable = Provider.dimTable(this.project, dim);
             const inList = codes.map(c => `'${Provider.esc(c)}'`).join(",");
             const rows = await Provider.runQuery(`SELECT * FROM ${fullTable} WHERE ${keyCol} IN (${inList})`);
             rows.forEach(row => {
-                const otherKeys = Object.keys(row).filter(k => k !== keyCol);
+                // SELECT * devuelve los nombres tal cual están en la tabla (en una vinculada pueden ir en minúsculas)
+                const rowKey = Object.keys(row).find(k => k.toUpperCase() === keyCol) || keyCol;
+                const otherKeys = Object.keys(row).filter(k => k !== rowKey);
                 const labelKey = otherKeys.find(k => typeof row[k] === "string" && row[k]);
-                const code = String(row[keyCol]);
+                const code = String(row[rowKey]);
                 this._driverLabelCache[this.driverLabelCacheKey(step, code)] = labelKey ? row[labelKey] : "";
             });
             codes.forEach(code => {

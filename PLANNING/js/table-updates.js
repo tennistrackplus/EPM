@@ -2059,7 +2059,7 @@ const TableUpdates = {
                 const descAttr = dimFields.find(f => f.isDescription);
                 const keyCol = Provider.toIdentifier(key ? key.name : dim.DIMENSION);
                 const descCol = descAttr ? Provider.toIdentifier(descAttr.name) : null;
-                const table = Provider.qualify(this.project.DATASET, dim.TABLA);
+                const table = Provider.dimTable(this.project, dim);
                 const sql = descCol
                     ? `SELECT DISTINCT ${keyCol} AS ID, ${descCol} AS DESC_ FROM ${table} ORDER BY ${keyCol}`
                     : `SELECT DISTINCT ${keyCol} AS ID FROM ${table} ORDER BY ${keyCol}`;
@@ -2080,7 +2080,7 @@ const TableUpdates = {
                 const descAttr = dimFields.find(f => f.isDescription);
                 const keyCol = Provider.toIdentifier(key ? key.name : dim.DIMENSION);
                 const descCol = descAttr ? Provider.toIdentifier(descAttr.name) : null;
-                const table = Provider.qualify(this.project.DATASET, dim.TABLA);
+                const table = Provider.dimTable(this.project, dim);
                 const sql = descCol
                     ? `SELECT DISTINCT ${keyCol} AS ID, ${descCol} AS DESC_ FROM ${table} WHERE ${levelCol} = '${Provider.esc(validation.node)}' ORDER BY ${keyCol}`
                     : `SELECT DISTINCT ${keyCol} AS ID FROM ${table} WHERE ${levelCol} = '${Provider.esc(validation.node)}' ORDER BY ${keyCol}`;

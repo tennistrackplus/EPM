@@ -63,7 +63,9 @@ const SemanticModel = {
             return {
                 name: dimRow ? dimRow.DIMENSION : dSpec.name,
                 dimension_id: dSpec.id,
-                table: dimRow ? dimRow.TABLA : null,
+                // Vinculada: la tabla está en otro dataset (schema propio de la dimensión)
+                table: dimRow ? Provider.dimTableParts(project, dimRow).table : null,
+                schema: dimRow ? Provider.dimTableParts(project, dimRow).dataset : null,
                 description: (dimRow && dimRow.DESCRIPCION) || null,
                 key_attribute: keyField.name,
                 key_column: Provider.toIdentifier(keyField.name),
