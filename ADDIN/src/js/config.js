@@ -45,6 +45,18 @@ const DracoConfig = {
     // Máximo de filas que se traen de Snowflake en un informe.
     snowflakeMaxResultRows: 500000,
 
+    // ---------------------------------------------------------
+    // Excel / SharePoint (js/msExcelSource.js): login de Microsoft Entra ID
+    // con la misma app que Microsoft Fabric (cliente público SPA + PKCE).
+    // msGraphClientId vacío = se usa fabricClientId. Cada conexión puede
+    // indicar el suyo. Permisos delegados de Microsoft Graph que necesita la
+    // app: Files.Read.All y Sites.Read.All. URI de redirección (SPA):
+    // https://draco-epm.es/ADDIN/src/auth-callback-fabric.html
+    // msGraphTenant vacío = "organizations" (cualquier cuenta de trabajo).
+    // ---------------------------------------------------------
+    msGraphClientId: "",
+    msGraphTenant: "",
+
     // Precio on-demand de BigQuery por TiB facturado (USD) para estimar el
     // coste de cada consulta en el Diagnóstico. 6,25 es el precio de lista
     // en EE. UU.; en otras regiones varía. Con reservas/editions el coste

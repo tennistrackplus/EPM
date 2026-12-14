@@ -27,7 +27,9 @@ const LoginApp = {
         // Logotipo oficial si se deja en assets/snowflake.svg; si falta, genérico.
         snowflake: "assets/snowflake.svg",
         // SAP S/4HANA: icono genérico propio (js/s4.js, conexión aparte)
-        sap: "assets/sap-s4.svg"
+        sap: "assets/sap-s4.svg",
+        // Excel / SharePoint: icono genérico de tabla (js/msExcelSource.js)
+        sharepoint: "assets/excel-sharepoint.svg"
     },
 
     // Icono genérico de origen de datos EMBEBIDO: no depende de que el
@@ -51,6 +53,14 @@ const LoginApp = {
             if (act && act.provider === "snowflake") {
                 SF.setConfig(act.config || {});
                 SF.resume().finally(() => this.renderList());
+            }
+        }
+        if (window.MSX) {
+            // Conexión activa de Excel / SharePoint: renueva el token con el refresh token
+            const act = Connections.getActive();
+            if (act && act.provider === "sharepoint") {
+                MSX.setConfig(act.config || {});
+                MSX.resume().finally(() => this.renderList());
             }
         }
         this.bindStaticEvents();
@@ -269,6 +279,10 @@ const LoginApp = {
             const who = (window.S4 && S4.sessionInfo(conn.id)) ? " · " + (S4.sessionInfo(conn.id).user || "") : "";
             return `${label} · ${host || "?"}${cfg.client ? " · mandante " + cfg.client : ""}${who}`;
         }
+        if (conn.provider === "sharepoint") {
+            const who = (window.MSX && Connections.getActiveId() === conn.id && MSX.getAccountName()) ? " · " + MSX.getAccountName() : "";
+            return `${label} · ${cfg.tenant || "cuenta de trabajo"}${who}`;
+        }
         if (conn.provider === "snowflake") {
             const mode = cfg.authMode === "pat" ? " · token personal (pruebas)" : "";
             return `${label} · ${cfg.account || "?"}${cfg.warehouse ? " · " + cfg.warehouse : ""}${mode}`;
@@ -288,6 +302,7 @@ const LoginApp = {
             const gone = Connections.getById(id);
             if (gone && gone.provider === "databricks" && window.DBX) DBX.forgetPat((gone.config || {}).gatewayUrl);
             if (gone && gone.provider === "sap" && window.S4) S4.logout(gone.id);
+            if (gone && gone.provider === "sharepoint" && window.MSX && Connections.getActiveId() === gone.id) MSX.fullLogout();
             if (gone && gone.provider === "snowflake" && window.SF) {
                 SF.forgetSecret("rt", (gone.config || {}).account);
                 SF.forgetSecret("pat", (gone.config || {}).account);
@@ -384,6 +399,13 @@ const LoginApp = {
                     return;
                 }
                 await this.startSnowflakeAuth(conn);
+            } else if (conn.provider === "sharepoint") {
+                const cfgError = MSX.validateConfig(conn.config);
+                if (cfgError) {
+                    this.showAlert(cfgError + " Edita la conexión (✎).", true);
+                    return;
+                }
+                await this.startMicrosoftAuth(conn);
             }
         } catch (err) {
             console.error("Error al conectar:", err);
@@ -440,6 +462,8 @@ const LoginApp = {
             }
         } else if (conn.provider === "snowflake") {
             if (window.SF) SF.fullLogout();   // olvida también el refresh token y el PAT recordado
+        } else if (conn.provider === "sharepoint") {
+            if (window.MSX) MSX.fullLogout();   // olvida también el refresh token y los datos descargados
         } else {
             GoogleAuth.logout();
         }
@@ -458,6 +482,8 @@ const LoginApp = {
             DBX.setGateway(cfg.gatewayUrl || "");
         } else if (conn.provider === "snowflake" && window.SF) {
             SF.setConfig(cfg);
+        } else if (conn.provider === "sharepoint" && window.MSX) {
+            MSX.setConfig(cfg);
         }
     },
 
@@ -491,7 +517,7 @@ const LoginApp = {
                 .forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
             document.getElementById("sfPat").placeholder = "Token de acceso programático de Snowflake";
         }
-        ["sapServiceUrl", "sapClient", "sapLanguage"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
+        ["sapServiceUrl", "sapClient", "sapLanguage", "msxTenant", "msxClientId"].forEach(id => { const el = document.getElementById(id); if (el) el.value = ""; });
         const sapLocal = document.getElementById("sapLocalNetwork");
         if (sapLocal) sapLocal.checked = false;
         document.querySelectorAll("#viewCreate .connector-card").forEach(c => c.classList.remove("selected"));
@@ -531,6 +557,10 @@ const LoginApp = {
                 document.getElementById("sapClient").value = c.client;
                 document.getElementById("sapLanguage").value = c.language;
                 document.getElementById("sapLocalNetwork").checked = c.localNetwork;
+            } else if (conn.provider === "sharepoint" && window.MSX && document.getElementById("msxTenant")) {
+                const c = MSX.normalizeConfig(cfg);
+                document.getElementById("msxTenant").value = c.tenant;
+                document.getElementById("msxClientId").value = c.clientId;
             } else if (conn.provider === "snowflake" && sfMode) {
                 const c = SF.normalizeConfig(cfg);
                 sfMode.value = c.authMode;
@@ -578,6 +608,8 @@ const LoginApp = {
         if (sfPanel) sfPanel.classList.toggle("visible", this.selectedProvider === "snowflake");
         const sapPanel = document.getElementById("sapConfigPanel");
         if (sapPanel) sapPanel.classList.toggle("visible", this.selectedProvider === "sap");
+        const msxPanel = document.getElementById("sharepointConfigPanel");
+        if (msxPanel) msxPanel.classList.toggle("visible", this.selectedProvider === "sharepoint");
         this.toggleAuthModeFields();
     },
 
@@ -625,6 +657,13 @@ const LoginApp = {
                 localNetwork: document.getElementById("sapLocalNetwork").checked
             });
         }
+        if (this.selectedProvider === "sharepoint") {
+            // El token de Microsoft NO se guarda en la conexión.
+            return MSX.normalizeConfig({
+                tenant: document.getElementById("msxTenant").value,
+                clientId: document.getElementById("msxClientId").value
+            });
+        }
         if (this.selectedProvider === "snowflake") {
             // El token (OAuth o PAT) NO se guarda en la conexión.
             const v = (id) => document.getElementById(id).value;
@@ -644,6 +683,7 @@ const LoginApp = {
     validateConfig(provider, config) {
         if (provider === "bigquery") return GoogleAuth.validateConfig(config);
         if (provider === "sap") return window.S4 ? S4.validateConfig(config) : "El conector SAP no está cargado.";
+        if (provider === "sharepoint") return window.MSX ? MSX.validateConfig(config) : "El conector Excel / SharePoint no está cargado.";
         if (provider === "databricks") {
             const err = DBX.validateConfig(config);
             if (err) return err;
@@ -758,6 +798,9 @@ const LoginApp = {
                 } else {
                     await this.startSnowflakeAuth(conn);
                 }
+            } else if (conn.provider === "sharepoint") {
+                MSX.fullLogout();   // conexión nueva o cambiada: sesión y datos nuevos
+                await this.startMicrosoftAuth(conn);
             }
         } catch (err) {
             console.error("Error al iniciar la conexión:", err);
@@ -836,6 +879,23 @@ const LoginApp = {
     },
 
     /**
+     * Excel / SharePoint: login de Microsoft (Entra ID) en el diálogo. Vuelve a
+     * auth-callback-fabric.html (la misma URI de redirección que Fabric).
+     */
+    async startMicrosoftAuth(conn) {
+        if (window.location.protocol === "file:") {
+            this.showAlert("Error: no se puede ejecutar desde un archivo local (file://). Usa Live Server o un servidor HTTP.", true);
+            return;
+        }
+        const redirectUri = new URL("auth-callback-fabric.html", window.location.href).href;
+        const authUrl = await MSX.buildLoginUrl((conn && conn.config) || {}, redirectUri);
+        // El diálogo de Office abre primero una página de draco-epm.es que
+        // redirige a la de Microsoft (como con Snowflake).
+        const start = new URL("auth-start-microsoft.html", window.location.href).href;
+        this.openAuthWindow(start + "#" + encodeURIComponent(authUrl));
+    },
+
+    /**
      * Listener para recibir mensajes cuando se ejecuta fuera del entorno de Office (navegador estándar)
      */
     setupBrowserMessageListener() {
@@ -865,7 +925,23 @@ const LoginApp = {
         try {
             const response = JSON.parse(messageString);
 
-            if (response.provider === "snowflake") {
+            // Excel / SharePoint: vuelve por la página de Fabric (provider "fabric")
+            if ((response.provider === "fabric" || response.provider === "sharepoint") && window.MSX
+                && (response.status !== "success" || MSX.ownsState(response.state))) {
+                if (this.authDialog) { this.authDialog.close(); this.authDialog = null; }
+                if (response.status === "success" && await MSX.acceptResponse(response)) {
+                    Provider.setKey("sharepoint");
+                    if (typeof TaskPaneApp !== "undefined" && typeof TaskPaneApp.applyPlanningGateUI === "function") {
+                        TaskPaneApp.applyPlanningGateUI();
+                    } else if (window.DracoPlanningGate) {
+                        DracoPlanningGate.syncRibbon();
+                    }
+                    this.showAlert("¡Conexión con Excel / SharePoint establecida con éxito!" + (MSX.getAccountName() ? " (" + MSX.getAccountName() + ")" : ""));
+                    this.switchView("list");
+                } else {
+                    this.showAlert("Error de autenticación con Microsoft: " + (response.error || "Desconocido"), true);
+                }
+            } else if (response.provider === "snowflake") {
                 // Cerrar el diálogo ya: el canje del código tarda un poco
                 if (this.authDialog) { this.authDialog.close(); this.authDialog = null; }
                 if (await SF.acceptResponse(response)) {

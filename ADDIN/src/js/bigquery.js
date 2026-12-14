@@ -118,13 +118,17 @@ const BQ = {
                 // Igual con Snowflake (SF)
                 const sf = (!dbx && window.Provider && Provider.isSnowflake && Provider.isSnowflake() && window.SF)
                     ? SF.exportForDialog() : null;
+                // Igual con Excel / SharePoint (MSX): el diálogo descarga sus datos con este token
+                const msx = (!dbx && !sf && window.Provider && Provider.isSharePoint && Provider.isSharePoint() && window.MSX)
+                    ? MSX.exportForDialog() : null;
                 dialog.messageChild(JSON.stringify({
                     type: this.TOKEN_RESPONSE_MESSAGE_TYPE,
                     token: token || null,
                     expires: expires || null,
-                    provider: dbx ? "databricks" : (sf ? "snowflake" : "bigquery"),
+                    provider: dbx ? "databricks" : (sf ? "snowflake" : (msx ? "sharepoint" : "bigquery")),
                     dbx: dbx,
-                    sf: sf
+                    sf: sf,
+                    msx: msx
                 }));
                 return true;
             }
@@ -169,6 +173,8 @@ const BQ = {
                                 DBX.importFromDialog(msg.dbx);
                             } else if (msg.provider === "snowflake" && msg.sf && window.SF) {
                                 SF.importFromDialog(msg.sf);
+                            } else if (msg.provider === "sharepoint" && msg.msx && window.MSX) {
+                                MSX.importFromDialog(msg.msx);
                             } else if (msg.provider === "bigquery") {
                                 try { sessionStorage.setItem("draco_session_provider", "bigquery"); } catch (e) { /* sin acceso */ }
                             }
