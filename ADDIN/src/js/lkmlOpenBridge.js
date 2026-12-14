@@ -120,6 +120,20 @@
                         return;
                     }
 
+                    // Modelo de un repositorio global: queda VINCULADO a su origen (js/modelLink.js)
+                    if (window.DracoModelLink) {
+                        const L = window.DracoModelLink;
+                        if (payload.sapOpen) {
+                            const o = payload.sapOpen;
+                            payload.model.origin = L.makeOrigin("sap", { connectionId: String(o.connectionId || ""), query: String(o.query || ""), description: String(o.description || "") }, L.modelHash(payload.model));
+                        } else if (payload.dbxOpen) {
+                            const o = payload.dbxOpen;
+                            payload.model.origin = L.makeOrigin("dbxMetricView", { catalog: o.catalog, schema: o.schema, view: o.view }, L.modelHash(payload.model));
+                        } else if (payload.origin && payload.origin.kind === "git") {
+                            payload.model.origin = L.makeOrigin("git", payload.origin.ref, payload.origin.version);
+                        }
+                    }
+
                     try {
 
                         await window.SemanticModelStore.saveModel(payload.modelName, payload.model);
