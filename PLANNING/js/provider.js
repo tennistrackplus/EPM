@@ -133,6 +133,54 @@ const Provider = {
         return v;
     },
 
+    // ---------------------------------------------------------
+    // DIMENSIONES VINCULADAS a una tabla que ya existe en otro dataset del
+    // proyecto de Google Cloud: DIMENSIONES.TABLA guarda "dataset.tabla" (con
+    // punto). Las dimensiones propias guardan solo "tabla" (en el dataset del
+    // proyecto Draco). Draco nunca crea, altera ni borra una tabla vinculada,
+    // ni escribe en ella (solo lectura).
+    // ---------------------------------------------------------
+    isLinkedDim(dim) {
+        return String((dim && dim.TABLA) || "").indexOf(".") > 0;
+    },
+
+    /** { dataset, table, linked } de la tabla de una dimensión */
+    dimTableParts(project, dim) {
+        const t = String((dim && dim.TABLA) || "");
+        const i = t.indexOf(".");
+        return i > 0
+            ? { dataset: t.slice(0, i), table: t.slice(i + 1), linked: true }
+            : { dataset: project.DATASET, table: t, linked: false };
+    },
+
+    /** Referencia SQL a la tabla de una dimensión (propia o vinculada) */
+    dimTable(project, dim) {
+        const p = this.dimTableParts(project, dim);
+        return this.qualify(p.dataset, p.table);
+    },
+
+    /** Columna clave de una dimensión: el campo clave principal (en las propias, el nombre de la dimensión) */
+    dimKeyColumn(dim) {
+        let fields = [];
+        try { fields = JSON.parse((dim && dim.CAMPOS_JSON) || "[]"); } catch (e) { fields = []; }
+        const key = fields.find(f => f.__isPrimaryName) || fields[0];
+        return this.toIdentifier(key ? key.name : dim.DIMENSION);
+    },
+
+    /** Tipo físico de BigQuery -> tipo canónico de Draco (UI.FIELD_TYPES) */
+    canonicalType(physical) {
+        const t = String(physical || "").toUpperCase().replace(/\(.*$/, "");
+        const map = { INT64: "INTEGER", INTEGER: "INTEGER", FLOAT64: "FLOAT", FLOAT: "FLOAT", NUMERIC: "NUMERIC", BIGNUMERIC: "NUMERIC",
+            BOOL: "BOOLEAN", BOOLEAN: "BOOLEAN", DATE: "DATE", DATETIME: "DATETIME", TIMESTAMP: "TIMESTAMP", STRING: "STRING" };
+        return map[t] || "STRING";
+    },
+
+    /** Datasets del proyecto de Google Cloud activo (para vincular tablas) */
+    async listContainers() {
+        const ds = await BQ.listDatasets(BQ.getGcpProject());
+        return ds.map(d => (d.datasetReference && d.datasetReference.datasetId) || d.id).filter(Boolean).sort((a, b) => a.localeCompare(b));
+    },
+
     qualifyControl(table) {
         return this.qualify(DracoConfig.controlDataset, table);
     },

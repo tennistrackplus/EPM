@@ -229,7 +229,7 @@ const Workflows = {
     async loadDimensions() {
         try {
             this.dimensions = await Provider.runQuery(`
-                SELECT DIMENSION_ID, DIMENSION, DESCRIPCION, TABLA
+                SELECT DIMENSION_ID, DIMENSION, DESCRIPCION, TABLA, CAMPOS_JSON
                 FROM ${Provider.qualifyControl("DIMENSIONES")}
                 WHERE PROYECTO_ID = '${Provider.esc(this.project.PROYECTO_ID)}'
                 ORDER BY DIMENSION`);
@@ -807,7 +807,7 @@ const Workflows = {
         });
         const valuesBtn = document.getElementById("btnDriverValues");
         if (valuesBtn) valuesBtn.addEventListener("click", async () => {
-            const keyCol = Provider.toIdentifier(dim.DIMENSION);
+            const keyCol = Provider.dimKeyColumn(dim);
             const result = await UI.openDimensionValuesPickerModal({ project: this.project, dim, keyCol, selected: step.driver.valores });
             if (result === null) return;
             step.driver.valores = result;

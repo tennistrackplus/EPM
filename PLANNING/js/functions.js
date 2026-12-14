@@ -813,7 +813,7 @@ const Functions = {
                 if (!dimSpec) return;
                 const dimRow = this.dimensionsCache.find(d => d.DIMENSION_ID === dimSpec.id);
                 if (!dimRow) { UI.toast("No se encuentra la dimensión de origen de esta columna.", "error"); return; }
-                const keyCol = Provider.toIdentifier(dimRow.DIMENSION);
+                const keyCol = Provider.dimKeyColumn(dimRow);
                 const result = await UI.openDimensionValuesPickerModal({ project: this.project, dim: dimRow, keyCol, selected: dimsCfg[colId].values || [] });
                 if (result === null) return;
                 if (kind === "dest" && result.length > 1) {

@@ -428,12 +428,12 @@ const MyTasks = {
                 SELECT CAMPOS_JSON FROM ${Provider.qualifyControl("DIMENSIONES")}
                 WHERE DIMENSION_ID = '${Provider.esc(dim.DIMENSION_ID)}'`);
             const fields = rows.length ? JSON.parse(rows[0].CAMPOS_JSON || "[]") : [];
-            const keyCol = Provider.toIdentifier(dim.DIMENSION);
+            const keyCol = Provider.dimKeyColumn({ DIMENSION: dim.DIMENSION, CAMPOS_JSON: JSON.stringify(fields) });
             const descField = fields.find(f => Provider.toIdentifier(f.name) !== keyCol && /desc/i.test(f.name));
             if (!descField) return; // sin campo de descripción: se deja solo el valor
 
             const descCol = Provider.toIdentifier(descField.name);
-            const fullTable = Provider.qualify(this.project.DATASET, dim.TABLA);
+            const fullTable = Provider.dimTable(this.project, dim);
             const valRows = await Provider.runQuery(`SELECT DISTINCT ${keyCol} AS V, ${descCol} AS D FROM ${fullTable}`);
             const map = {};
             valRows.forEach(r => { map[String(r.V)] = r.D || ""; });

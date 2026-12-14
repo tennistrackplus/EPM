@@ -347,7 +347,7 @@ const DracoTables = {
             const fk = fks.find(f => f.dimension === d.name) || fks[i];
             fields.push({
                 enabled: true, type: "DIMENSION", name: (fk && fk.column) || d.key_column,
-                relProject: project, relDataset: dataset, relTable: d.table,
+                relProject: project, relDataset: d.schema || dataset, relTable: d.table,
                 attributes: (d.attributes || []).map(a => ({ name: a.column, alias: a.column, dataType: a.type || "STRING", isKey: !!a.is_key, enabled: true })),
                 hierarchies: (d.hierarchies || []).map(h => ({ name: h.name, levels: (h.levels || []).map(l => ({ attribute: l.column })) }))
             });
