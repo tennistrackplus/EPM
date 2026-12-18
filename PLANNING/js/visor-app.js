@@ -312,7 +312,7 @@ const VisorApp = {
         const frame = document.getElementById("viewerFrame");
         if (this.viewerReady) return this.viewerReady;
         this.viewerReady = new Promise((resolve) => { this._resolveReady = resolve; });
-        frame.src = "informes-herramienta.html?mode=viewer&v=20261218m";   // la versión evita una herramienta antigua en caché
+        frame.src = "informes-herramienta.html?mode=viewer&v=20261218n";   // la versión evita una herramienta antigua en caché
         return this.viewerReady;
     },
 
@@ -327,9 +327,12 @@ const VisorApp = {
         this.updateToolbar();
         this.showViewerMessage("Abriendo informe…");
         try {
+            // modelos vinculados del informe: se releen de su origen (una vez por sesión) antes de pintar sus tablas
+            const linked = window.InformesModelos ? InformesModelos.refreshLinked(this.currentProject.PROYECTO_ID, [id]) : null;
             let r = (this.preloaded && this.preloaded.id === id) ? this.preloaded : null;
             this.preloaded = null;
             if (!r) r = await Informes.get(id, this.currentProject.PROYECTO_ID);
+            if (linked) await linked;
             // Mientras se prepara la herramienta y se dibuja la página, ya se leen sus tablas de actualización
             try { InformesDatos.prefetch(this.currentProject, r.spec); } catch (e) { /* sin precarga */ }
             try { DracoTables.prefetch(this.currentProject, r.spec); } catch (e) { /* sin precarga */ }

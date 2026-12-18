@@ -24,7 +24,7 @@ const DracoTables = {
     MAX_NAME: 120,
     MAX_DESC: 500,
     MAX_ENGINES: 6,
-    ENGINE_URL: "tablas-draco/engine.html?v=20261218m",
+    ENGINE_URL: "tablas-draco/engine.html?v=20261218n",
 
     engines: new Map(),      // "proyecto:id" -> { frame, host, stamp, chain, lastUse }
     pending: {},             // precarga: "proyecto:id" -> { pr, at }
@@ -77,10 +77,11 @@ const DracoTables = {
             : "";
         const rows = await Informes.q(`
             SELECT t.TABLA_DRACO_ID, t.NOMBRE, t.DESCRIPCION, t.CUBO, t.MOTOR, t.SQL_GENERADO, t.MODELO_FECHA,
-                   t.FECHA_MODIFICACION, t.INFORME_ID, c.MODELO_YAML_FECHA AS CUBO_FECHA,
+                   t.FECHA_MODIFICACION, t.INFORME_ID, c.MODELO_YAML_FECHA AS CUBO_FECHA, ${Informes.tsExpr("sm.FECHA_MODIFICACION")} AS SM_FECHA,
                    CASE WHEN t.SQL_TEXT IS NULL OR t.SQL_TEXT = '' THEN 0 ELSE 1 END AS TIENE_SQL
             FROM ${this.t()} t
             LEFT JOIN ${Provider.qualifyControl("CUBOS")} c ON c.PROYECTO_ID = t.PROYECTO_ID AND c.CUBOS = t.CUBO
+            LEFT JOIN ${Provider.qualifyControl("INFORMES_MODELOS")} sm ON sm.PROYECTO_ID = t.PROYECTO_ID AND sm.INFORME_ID = t.INFORME_ID AND sm.NOMBRE = t.CUBO
             WHERE t.PROYECTO_ID = '${Provider.esc(projectId)}'${where}
             ORDER BY t.NOMBRE`);
         return rows.map(r => this.toItem(r));
@@ -88,20 +89,25 @@ const DracoTables = {
 
     toItem(r) {
         // list() trae TIENE_SQL calculado; get() trae la fila entera (con SQL_TEXT)
+        // Fecha del modelo: la del cubo o, si la tabla es de un modelo semántico del informe, la de ese modelo
+        // (MODELO_FECHA se guardó con el mismo formato: DracoTables.cubes -> InformesModelos.list)
+        const cuboFecha = (r.CUBO_FECHA !== null && r.CUBO_FECHA !== undefined && r.CUBO_FECHA !== "") ? r.CUBO_FECHA
+            : ((r.SM_FECHA !== null && r.SM_FECHA !== undefined && r.SM_FECHA !== "") ? Informes.formatTs(r.SM_FECHA) : "");
         const tieneSql = r.TIENE_SQL !== undefined ? (String(r.TIENE_SQL) === "1" || r.TIENE_SQL === true) : !!(r.SQL_TEXT && String(r.SQL_TEXT).trim());
         return {
             id: r.TABLA_DRACO_ID, nombre: r.NOMBRE, descripcion: r.DESCRIPCION || "", cubo: r.CUBO || "",
             motor: r.MOTOR || "", sqlGenerado: r.SQL_GENERADO || null, tieneSql, informe: r.INFORME_ID || null,
-            desfasado: !!(tieneSql && r.CUBO && String(r.CUBO_FECHA || "") !== String(r.MODELO_FECHA || ""))
+            desfasado: !!(tieneSql && r.CUBO && String(cuboFecha || "") !== String(r.MODELO_FECHA || ""))
         };
     },
 
     async get(projectId, id) {
         await Informes.guard();
         const rows = await Informes.q(`
-            SELECT t.*, c.MODELO_YAML_FECHA AS CUBO_FECHA
+            SELECT t.*, c.MODELO_YAML_FECHA AS CUBO_FECHA, ${Informes.tsExpr("sm.FECHA_MODIFICACION")} AS SM_FECHA
             FROM ${this.t()} t
             LEFT JOIN ${Provider.qualifyControl("CUBOS")} c ON c.PROYECTO_ID = t.PROYECTO_ID AND c.CUBOS = t.CUBO
+            LEFT JOIN ${Provider.qualifyControl("INFORMES_MODELOS")} sm ON sm.PROYECTO_ID = t.PROYECTO_ID AND sm.INFORME_ID = t.INFORME_ID AND sm.NOMBRE = t.CUBO
             WHERE t.TABLA_DRACO_ID = '${Provider.esc(id)}' AND t.PROYECTO_ID = '${Provider.esc(projectId)}'`);
         if (!rows.length) throw this.fail("NOT_FOUND", "Esa tabla Draco ya no existe (puede que la hayan eliminado).");
         return rows[0];
@@ -253,6 +259,13 @@ const DracoTables = {
         const cubes = await this.projectCubes(projectId);
         const scope = (this.scope || []).filter(Boolean);
         if (!scope.length || typeof InformesModelos === "undefined") return cubes;
+        let models = [];
+        try { models = await this.reportModels(projectId, scope); } catch (e) { console.warn("DracoTables: no se pudieron leer los modelos del informe:", e); }
+        return cubes.concat(models.map(m => ({ id: m.id, name: m.name, kind: "model", fecha: m.modificado || "" })));
+    },
+
+    /** Lista de modelos de los informes de scope (InformesModelos.list), cacheada 60 s */
+    reportModels(projectId, scope) {
         const key = projectId + "|" + scope.join(",");
         let entry = this._modelListCache[key];
         if (!entry || Date.now() - entry.at > 60000) {
@@ -260,9 +273,7 @@ const DracoTables = {
             entry.pr.catch(() => { delete this._modelListCache[key]; });
             this._modelListCache[key] = entry;
         }
-        let models = [];
-        try { models = await entry.pr; } catch (e) { console.warn("DracoTables: no se pudieron leer los modelos del informe:", e); }
-        return cubes.concat(models.map(m => ({ id: m.id, name: m.name, kind: "model", fecha: m.modificado || "" })));
+        return entry.pr;
     },
 
     /** Olvida lo cacheado de un modelo del informe (al guardarlo o borrarlo) */

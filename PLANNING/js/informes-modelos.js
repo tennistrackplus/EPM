@@ -138,6 +138,74 @@ const InformesModelos = {
         await Informes.q(`DELETE FROM ${t} WHERE PROYECTO_ID = '${pid}' AND INFORME_ID LIKE 'PEND:%' AND FECHA_CREACION < ${old}`).catch(() => {});
     },
 
+    /**
+     * MODELOS VINCULADOS (como en Excel, js/modelLink.js del addin): al abrir un informe, una vez por sesión de la
+     * página, se relee el origen (Git) de sus modelos vinculados. Si cambió y los informes de sus Tablas Draco
+     * tienen todos sus campos, se guarda el modelo nuevo; si faltan campos o no se puede leer, no se cambia nada
+     * (aviso en la consola, como Excel). Lo hace la página oculta tablas-draco/link-check.html con el código del addin.
+     */
+    _linkChecked: new Set(),
+    LINK_CHECK_URL: "tablas-draco/link-check.html?v=20261218n",
+    async refreshLinked(projectId, scope) {
+        try {
+            const owners = (scope || []).filter(Boolean);
+            if (!projectId || !owners.length) return { updated: [] };
+            const linked = (await DracoTables.reportModels(projectId, owners))
+                .filter(m => m.origin && m.origin.linked && m.origin.kind === "git" && !this._linkChecked.has(m.id));
+            if (!linked.length) return { updated: [] };
+            linked.forEach(m => this._linkChecked.add(m.id));
+            // informes del addin (Tablas Draco del informe) que usan cada modelo: para comprobar sus campos
+            const tables = await DracoTables.list(projectId, owners);
+            const models = [];
+            for (const lm of linked) {
+                const full = await this.get(projectId, lm.id);
+                const reports = [];
+                for (const t of tables.filter(x => x.cubo === lm.name && x.informe)) {
+                    try {
+                        const row = await DracoTables.get(projectId, t.id);
+                        const def = JSON.parse(row.DEFINICION_JSON || "{}");
+                        const reps = JSON.parse((def.settings && def.settings.epm_reports) || "{}");
+                        Object.keys(reps).forEach(k => { if (reps[k] && reps[k].semanticModelName === lm.name) reports.push(reps[k]); });
+                    } catch (e) { console.warn(`[Draco] Modelo vinculado «${lm.name}»: no se pudo leer la Tabla Draco «${t.nombre}»:`, e); }
+                }
+                models.push({ id: full.id, owner: full.owner, name: full.name, model: full.model, reports });
+            }
+            const byName = {};
+            models.forEach(m => { byName[m.name] = m; });
+            return await new Promise((resolve) => {
+                const frame = document.createElement("iframe");
+                frame.setAttribute("aria-hidden", "true");
+                frame.style.cssText = "position:absolute;width:0;height:0;border:0;visibility:hidden;";
+                let finished = false;
+                const finish = (r) => {
+                    if (finished) return;
+                    finished = true;
+                    clearTimeout(timer);
+                    setTimeout(() => frame.remove(), 0);
+                    if (r.updated.length) DracoTables.forgetModel(projectId);
+                    resolve(r);
+                };
+                const timer = setTimeout(() => {
+                    console.warn("[Draco] Modelos vinculados: la comprobación no terminó a tiempo; se usan los guardados.");
+                    finish({ updated: [] });
+                }, 60000);
+                frame.__dracoHost = {
+                    models: models.map(m => ({ name: m.name, model: m.model, reports: m.reports })),
+                    onSave: async (name, model) => {
+                        const m = byName[name];
+                        await this.save(projectId, { id: m.id, owner: m.owner, name, model, origin: model.origin || null });
+                    },
+                    done: (r) => finish({ updated: (r && r.updated) || [] })
+                };
+                frame.src = this.LINK_CHECK_URL;
+                document.body.appendChild(frame);
+            });
+        } catch (e) {
+            console.warn("[Draco] No se pudieron comprobar los modelos vinculados del informe:", e);
+            return { updated: [] };
+        }
+    },
+
     /** Al BORRAR un informe: sus modelos también. */
     async removeOwned(projectId, informeId) {
         if (!projectId || !informeId) return;
