@@ -145,7 +145,7 @@ const InformesModelos = {
      * (aviso en la consola, como Excel). Lo hace la página oculta tablas-draco/link-check.html con el código del addin.
      */
     _linkChecked: new Set(),
-    LINK_CHECK_URL: "tablas-draco/link-check.html?v=20261218n",
+    LINK_CHECK_URL: "tablas-draco/link-check.html?v=20261218o",
     async refreshLinked(projectId, scope) {
         try {
             const owners = (scope || []).filter(Boolean);

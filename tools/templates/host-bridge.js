@@ -571,6 +571,18 @@
                 setMatrix(v, (r, c, val) => setCellContent(r, c, val));
             },
 
+            // Texto que se ve en cada celda (Excel: range.text). El add-in lo lee, p. ej., al guardar planificación
+            // en un eje dinámico (dracoPlanningCrossItemsForCellDynamic); sin él, «Cannot read properties of undefined».
+            get text() {
+                const out = [];
+                for (let r = r1; r <= r2; r++) {
+                    const row = [];
+                    for (let c = c1; c <= c2; c++) { const o = getCellObj(r, c); row.push(String(o.t !== undefined ? o.t : (o.v ?? ""))); }
+                    out.push(row);
+                }
+                return out;
+            },
+
             get numberFormat() {
                 const out = [];
                 for (let r = r1; r <= r2; r++) {
