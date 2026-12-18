@@ -397,6 +397,19 @@ const DracoSchema = {
                     USUARIO STRING NOT NULL,
                     FECHA_ALTA TIMESTAMP
                 )`,
+            // Modelos semánticos de un informe (creados o abiertos en el generador, como los de un libro de Excel): ver js/informes-modelos.js.
+            INFORMES_MODELOS: `
+                CREATE TABLE IF NOT EXISTS ${t} (
+                    MODELO_ID STRING NOT NULL,
+                    PROYECTO_ID STRING NOT NULL,
+                    INFORME_ID STRING NOT NULL,  -- informe al que pertenece (se borra con él); 'PEND:...' = informe aún sin guardar
+                    NOMBRE STRING NOT NULL,      -- nombre del modelo (único en el informe y distinto de los cubos)
+                    MODELO_JSON STRING,          -- modelo en el formato del addin (SemanticModelStore: fact, fields, ...)
+                    ORIGEN_JSON STRING,          -- de dónde se abrió (Git, fichero...): para los modelos vinculados
+                    USUARIO STRING,
+                    FECHA_CREACION TIMESTAMP,
+                    FECHA_MODIFICACION TIMESTAMP
+                )`,
             // Tablas Draco (informes tipo tabla dinámica del addin, dentro de un informe): ver js/draco-tables.js.
             TABLAS_DRACO: `
                 CREATE TABLE IF NOT EXISTS ${t} (
@@ -427,7 +440,7 @@ const DracoSchema = {
              "WORKFLOWS_PASOS_BLOQUES", "WORKFLOWS_PASOS_TAREAS", "WORKFLOWS_PASOS_TAREAS_VALORES",
              "WORKFLOWS_RUNS", "WORKFLOWS_RUNS_INSTANCIAS", "WORKFLOWS_RUNS_VARIABLES",
              "ACTUALIZACIONES", "FUNCIONES", "FUNCIONES_RUNS", "WIDGETS",
-             "INFORMES", "INFORMES_FAVORITOS", "TABLAS_DRACO"],
+             "INFORMES", "INFORMES_FAVORITOS", "TABLAS_DRACO", "INFORMES_MODELOS"],
 
     /**
      * Comprobación ligera para la puerta de instalación (usada hoy solo

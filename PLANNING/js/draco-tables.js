@@ -241,7 +241,38 @@ const DracoTables = {
     // ---------------------------------------------------------------------
     // Cubos y modelos semánticos (los cubos del proyecto = los "modelos" del selector del addin)
     // ---------------------------------------------------------------------
+    /**
+     * Cubos del proyecto MÁS los modelos semánticos del informe abierto (js/informes-modelos.js):
+     * todos son «modelos» para el selector del diseñador, las Tablas y los KPI Draco.
+     * scope: informes cuyos modelos se ven ([id del informe, 'PEND:...']); lo fija quien llama
+     * (handle con p.scope desde la herramienta, el visor al abrir un informe).
+     */
+    scope: [],
+    _modelListCache: {},       // "proyecto|scope" -> { at, pr }
     async cubes(projectId) {
+        const cubes = await this.projectCubes(projectId);
+        const scope = (this.scope || []).filter(Boolean);
+        if (!scope.length || typeof InformesModelos === "undefined") return cubes;
+        const key = projectId + "|" + scope.join(",");
+        let entry = this._modelListCache[key];
+        if (!entry || Date.now() - entry.at > 60000) {
+            entry = { at: Date.now(), pr: InformesModelos.list(projectId, scope) };
+            entry.pr.catch(() => { delete this._modelListCache[key]; });
+            this._modelListCache[key] = entry;
+        }
+        let models = [];
+        try { models = await entry.pr; } catch (e) { console.warn("DracoTables: no se pudieron leer los modelos del informe:", e); }
+        return cubes.concat(models.map(m => ({ id: m.id, name: m.name, kind: "model", fecha: m.modificado || "" })));
+    },
+
+    /** Olvida lo cacheado de un modelo del informe (al guardarlo o borrarlo) */
+    forgetModel(projectId, id) {
+        this._modelListCache = {};
+        Object.keys(this._modelCache).forEach(k => { if (k.startsWith(`${projectId}:model:${id}:`)) delete this._modelCache[k]; });
+    },
+
+    /** Solo los cubos del proyecto (tabla CUBOS) */
+    async projectCubes(projectId) {
         const rows = await Provider.runQuery(`
             SELECT CUBO_ID, CUBOS, MODELO_YAML_PATH, MODELO_YAML_FECHA FROM ${Provider.qualifyControl("CUBOS")}
             WHERE PROYECTO_ID = '${Provider.esc(projectId)}' ORDER BY CUBOS`);
@@ -283,6 +314,18 @@ const DracoTables = {
     engine() { return Provider.key(); },
     async resolveModel(project, cube) {
         if (this.modelLoader) return this.modelLoader(project, cube);
+        // Modelo semántico del informe: tal cual se guardó (formato del addin)
+        if (cube && cube.kind === "model") {
+            const mkey = `${project.PROYECTO_ID}:model:${cube.id}:${cube.fecha}`;
+            if (!this._modelCache[mkey]) {
+                const m = await InformesModelos.get(project.PROYECTO_ID, cube.id);
+                if (!m.model || !Array.isArray(m.model.fields) || !m.model.fields.length) {
+                    throw this.fail("NO_MODEL", `El modelo semántico «${cube.name}» no tiene campos.`);
+                }
+                this._modelCache[mkey] = m.model;
+            }
+            return this._modelCache[mkey];
+        }
         const key = `${project.PROYECTO_ID}:${cube.id}:${cube.fecha}`;
         if (this._modelCache[key]) return this._modelCache[key];
         const reasons = [];
@@ -1422,6 +1465,8 @@ const DracoTables = {
     async handle(project, op, p, ui) {
         if (!project) throw this.fail("BAD_INPUT", "No hay ningún proyecto seleccionado.");
         p = p || {};
+        // Modelos semánticos del informe abierto: los ve todo lo que liste cubos (ver cubes())
+        if (Array.isArray(p.scope) && p.scope.filter(Boolean).length) this.scope = p.scope.filter(Boolean);
         try {
             switch (op) {
                 case "dt.list": return await this.list(project.PROYECTO_ID, Array.isArray(p.scope) ? p.scope : undefined);
@@ -1433,7 +1478,7 @@ const DracoTables = {
                     return pre ? await pre : await this.run(project, p.ref, p.force ? "fresh" : undefined, { variables: p.variables || {}, filters: p.filters || [], axis: p.axis || null });
                 }
                 case "dt.variables": return await this.variables(project, p.ref);
-                case "dt.cubes": return (await this.cubes(project.PROYECTO_ID)).map(c => ({ name: c.name }));
+                case "dt.cubes": return (await this.cubes(project.PROYECTO_ID)).map(c => ({ name: c.name, kind: c.kind || "cube" }));
                 case "dt.fields": return await this.fields(project, p.cube);
                 case "dt.members": return await this.members(project, p.cube, p.dim, p.attr);
                 case "dt.varsFor": return await this.varsFor(project, p.refs || []);

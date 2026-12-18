@@ -155,8 +155,19 @@ body.drop-on::after{content:"Suelta aqu\00ED el fichero .draco para abrir el cua
   .lbar.collapsed .sbar-rail{display:block;}
   .lbar-body{flex:1; min-height:0; display:flex; flex-direction:column; overflow:hidden;}
   .sblock{display:flex; flex-direction:column; min-height:0; border-bottom:1px solid var(--line);}
-  .sblock#sbComp{flex:0 1 auto; max-height:46%;}
-  .sblock.tree-block{flex:1 1 0; border-bottom:0; min-height:150px;}
+  /* Acordeón: Modelos semánticos · Componentes · Estructura. El abierto ocupa todo el alto; los demás, solo su cabecera. */
+  .sblock{flex:0 0 auto;}
+  .sblock.open{flex:1 1 0; min-height:120px;}
+  .sblock.tree-block{border-bottom:0;}
+  .sm-acts{display:flex; gap:6px; padding:2px 2px 8px;}
+  .sm-gh{font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; padding:8px 4px 4px;}
+  .sm-it{display:flex; align-items:center; gap:6px; padding:5px 6px; border-radius:8px; font-size:12.5px;}
+  .sm-it:hover{background:var(--panel-2);}
+  .sm-it .nm{flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+  .sm-it .sub{color:var(--muted); font-size:11px;}
+  .sm-it .x{border:0; background:transparent; color:var(--muted); cursor:pointer; border-radius:5px; padding:1px 5px;}
+  .sm-it .x:hover{background:var(--line); color:var(--ink);}
+  .sm-empty{color:var(--muted); font-size:12px; padding:4px 6px;}
   .sblock-h{display:flex; align-items:center; gap:6px; width:100%; padding:9px 12px; background:var(--panel-2); border:0; border-bottom:1px solid var(--line); font:inherit; font-size:11.5px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); cursor:pointer; text-align:left; flex-shrink:0;}
   .sblock-h:hover{color:var(--ink);}
   .sblock-h .chev{width:10px; display:inline-block;}
@@ -317,8 +328,9 @@ body.drop-on::after{content:"Suelta aqu\00ED el fichero .draco para abrir el cua
     <details class="repbar" id="repBar" hidden><summary id="repSum"></summary><div id="repMirror"></div></details>
     <div class="stage-body"><aside class="lbar" id="leftbar" hidden aria-label="Componentes y estructura">
         <div class="sbar-h"><b>Diseño</b><button class="ic" id="lbarToggle" title="Contraer la barra de componentes y estructura" aria-label="Contraer">«</button></div>
-        <div class="sbar-rail">Componentes · Estructura</div>
+        <div class="sbar-rail">Modelos · Componentes · Estructura</div>
         <div class="lbar-body">
+          <section class="sblock" id="sbModels"><button class="sblock-h" id="sbModelsH" aria-expanded="false"><span class="chev">▸</span>Modelos semánticos</button><div class="sblock-b" id="smBody"></div></section>
           <section class="sblock" id="sbComp"><button class="sblock-h" id="sbCompH" aria-expanded="true"><span class="chev">▾</span>Componentes</button><div class="sblock-b" id="compBody"></div></section>
           <section class="sblock tree-block" id="sbTree"><div class="sblock-h" id="sbTreeH" role="button" tabindex="0" aria-expanded="true"><span class="chev">▾</span>Estructura<span class="sbh-r"><button class="mini" data-tr="open" title="Expandir todo">+</button><button class="mini" data-tr="close" title="Contraer todo">−</button></span></div><div class="sblock-b" id="treeBody"></div></section>
         </div>
@@ -6201,8 +6213,8 @@ renderProfSelect(); renderProfEdit(); renderBrandReport(); refreshPrompt();
    ===================================================================== */
 var editPref=!(QS.get('editdef')==='0'||(function(){ try{ return localStorage.getItem('gp_editdef')==='0'; }catch(e){ return false; } })());
 var edField=null, edTab=null, TREE={}, treeCollapsed={}, dragInfo=null;
-var sbState={l:true,r:true,comp:true,tree:true,groups:{}};
-try{ var _sb=JSON.parse(localStorage.getItem('gp_sb')||'null'); if(_sb&&typeof _sb==='object'){ ['l','r','comp','tree'].forEach(function(k){ if(_sb[k]===false) sbState[k]=false; }); if(_sb.groups&&typeof _sb.groups==='object') sbState.groups=_sb.groups; } }catch(e){}
+var sbState={l:true,r:true,comp:true,tree:true,groups:{},open:'comp'};
+try{ var _sb=JSON.parse(localStorage.getItem('gp_sb')||'null'); if(_sb&&typeof _sb==='object'){ ['l','r','comp','tree'].forEach(function(k){ if(_sb[k]===false) sbState[k]=false; }); if(_sb.groups&&typeof _sb.groups==='object') sbState.groups=_sb.groups; if(['models','comp','tree',''].indexOf(_sb.open)>=0) sbState.open=_sb.open; } }catch(e){}
 function sbSave(){ try{ localStorage.setItem('gp_sb',JSON.stringify(sbState)); }catch(e){} }
 
 /* el panel de propiedades se repinta siempre junto con el árbol, la paleta y las migas de pan */
@@ -6696,9 +6708,12 @@ function layoutBars(){
   $('leftbar').classList.toggle('collapsed',!sbState.l); $('inspector').classList.toggle('collapsed',!sbState.r);
   $('lbarToggle').textContent=sbState.l?'«':'»'; $('lbarToggle').title=sbState.l?'Contraer la barra de componentes y estructura':'Expandir la barra de componentes y estructura';
   $('inspClose').textContent=sbState.r?'»':'«'; $('inspClose').title=sbState.r?'Contraer la barra de propiedades':'Expandir la barra de propiedades';
-  $('sbComp').classList.toggle('closed',!sbState.comp); $('sbTree').classList.toggle('closed',!sbState.tree);
-  $('sbCompH').setAttribute('aria-expanded',String(sbState.comp)); $('sbTreeH').setAttribute('aria-expanded',String(sbState.tree));
-  $('sbCompH').querySelector('.chev').textContent=sbState.comp?'▾':'▸'; $('sbTreeH').querySelector('.chev').textContent=sbState.tree?'▾':'▸';
+  /* acordeón: solo un apartado abierto (sbState.open) */
+  [['models','sbModels','sbModelsH'],['comp','sbComp','sbCompH'],['tree','sbTree','sbTreeH']].forEach(function(a){
+    var on=sbState.open===a[0]; $(a[1]).classList.toggle('open',on); $(a[1]).classList.toggle('closed',!on);
+    $(a[2]).setAttribute('aria-expanded',String(on)); $(a[2]).querySelector('.chev').textContent=on?'▾':'▸';
+  });
+  if(sbState.open==='models') smRender();
   document.body.style.setProperty('--rbar',(!show?0:(sbState.r?310:38))+'px');
   var full=!!(HOSTED&&currentSpec&&!editOn&&!VIEWER);
   if(document.body.classList.contains('pv-full')!==full){
@@ -6711,11 +6726,13 @@ function layoutBars(){
 $('btnBackDesign').addEventListener('click',function(){ setEditMode(true); });
 $('lbarToggle').addEventListener('click',function(){ sbState.l=!sbState.l; sbSave(); layoutBars(); });
 $('inspClose').addEventListener('click',function(){ sbState.r=!sbState.r; sbSave(); layoutBars(); });
-$('sbCompH').addEventListener('click',function(e){ if(e.target.closest('.mini')) return; sbState.comp=!sbState.comp; sbSave(); layoutBars(); });
+function sbOpen(name){ sbState.open=(sbState.open===name)?'':name; sbSave(); layoutBars(); }
+$('sbModelsH').addEventListener('click',function(){ sbOpen('models'); });
+$('sbCompH').addEventListener('click',function(e){ if(e.target.closest('.mini')) return; sbOpen('comp'); });
 $('sbTreeH').addEventListener('click',function(e){
   var m=e.target.closest('.mini');
   if(m){ var all=(m.getAttribute('data-tr')==='open'); if(all) treeCollapsed={}; else Object.keys(TREE).forEach(function(id){ if(TREE[id].children&&TREE[id].children.length&&id!=='page') treeCollapsed[id]=true; }); treeRender(); return; }
-  sbState.tree=!sbState.tree; sbSave(); layoutBars();
+  sbOpen('tree');
 });
 $('compBody').addEventListener('click',function(e){
   var g=e.target.closest('[data-pg]'); if(g){ var name=g.getAttribute('data-pg'); sbState.groups[name]=!sbState.groups[name]; sbSave(); palRender(); return; }
@@ -7125,13 +7142,16 @@ function btWire(m){
   m.addEventListener('dragend',function(){ if(BTX) BTX.drag=null; [].forEach.call(m.querySelectorAll('li.dragover'),function(x){ x.classList.remove('dragover'); }); });
 }
 var DTV={list:null,listP:null};
+/* Todas las llamadas dt.* llevan el informe abierto (scope): sus modelos sem\u00E1nticos se ven junto a los cubos */
+function dtScoped(payload){ payload=payload||{}; if(!payload.scope){ var sc=hostScope(); if(sc.length) payload.scope=sc; } return payload; }
 function dtCall(op,payload){
   if(!HOSTED) return Promise.reject(hostErr('NO_HOST','Esta opci\u00F3n solo funciona dentro de Draco Planning.'));
-  return hostCall(op,payload);
+  return hostCall(op,dtScoped(payload));
 }
 /* El dise\u00F1ador es una ventana que puede estar abierta mucho rato: hostCall corta a los 90 s, esta llamada no. */
 function dtCallLong(op,payload){
   if(!HOSTED) return Promise.reject(hostErr('NO_HOST','Esta opci\u00F3n solo funciona dentro de Draco Planning.'));
+  payload=dtScoped(payload);
   return new Promise(function(res,rej){ var id='h'+(++hostSeq); hostPending[id]={res:res,rej:rej,t:null}; hostPost({dpTool:1,id:id,op:op,payload:payload||{}}); });
 }
 function dtEnsureList(force){
@@ -7275,7 +7295,7 @@ function dfPaintBox(f,cubes,fields,members,vars){
   var el=$('dfBox'); if(!el) return;
   var opt=function(v,l,sel){ return '<option value="'+esc(v)+'"'+(sel?' selected':'')+'>'+esc(l)+'</option>'; };
   if(f.type==='axis'){ el.innerHTML=dfAxisBox(f,cubes,fields,opt); return; }
-  var h='<label class="ef"><span>Cubo</span><select data-dfcube>'+opt('','\u2014 elige un cubo \u2014',!f.cube)+(cubes||[]).map(function(c){ return opt(c.name,c.name,c.name===f.cube); }).join('')+'</select></label>';
+  var h='<label class="ef"><span>Cubo o modelo</span><select data-dfcube>'+opt('','\u2014 elige un cubo o modelo \u2014',!f.cube)+cubeOpts(cubes,f.cube,opt)+'</select></label>';
   if(f.cube){ var fk=f.dim?(f.dim+'|'+f.attr):''; h+='<label class="ef"><span>Campo (dimensi\u00F3n \u00B7 atributo)</span><select data-dffield>'+opt('','\u2014 elige un campo \u2014',!fk)+(fields||[]).map(function(x){ var k=x.dim+'|'+x.attr; return opt(k,x.label,k===fk); }).join('')+'</select></label>'; }
   if(f.dim) h+='<label class="ef"><span>Valor inicial</span><select data-dfdef>'+opt('','Todos (sin filtrar)',!f.def)+(members||[]).slice(0,2000).map(function(v){ return opt(v,v,v===f.def); }).join('')+'</select></label>';
   if(f.multi){ h+='<div class="insp-sec">Vincular a variables</div><p class="insp-hint">Con varios valores el filtro solo filtra directamente: no da valor a variables.</p>'; }
@@ -7654,7 +7674,7 @@ function dvAfterRender(){
 function dvPaint(b,cubes,fields,vars,refs){
   var el=$('dvBox'); if(!el) return;
   var opt=function(v,l,sel){ return '<option value="'+esc(v)+'"'+(sel?' selected':'')+'>'+esc(l)+'</option>'; };
-  var h='<label class="ef"><span>Cubo</span><select data-dvcube>'+opt('','\u2014 elige un cubo \u2014',!b.cube)+(cubes||[]).map(function(c){ return opt(c.name,c.name,c.name===b.cube); }).join('')+'</select></label>';
+  var h='<label class="ef"><span>Cubo o modelo</span><select data-dvcube>'+opt('','\u2014 elige un cubo o modelo \u2014',!b.cube)+cubeOpts(cubes,b.cube,opt)+'</select></label>';
   if(b.cube){
     var fk=b.dim?(b.dim+'|'+b.attr):'';
     h+='<label class="ef"><span>Campo (dimensi\u00F3n \u00B7 atributo)</span><select data-dvfield>'+opt('','\u2014 elige un campo \u2014',!fk)+(fields||[]).map(function(f){ var k=f.dim+'|'+f.attr; return opt(k,f.label,k===fk); }).join('')+'</select></label>';
@@ -7741,11 +7761,54 @@ function hostSpec(){ var out=JSON.parse(JSON.stringify(currentSpec)); out.theme=
 /* Dueño de las Tablas Draco que se crean: el informe abierto o, si a\u00FAn no est\u00E1 guardado, una marca pendiente de esta
    sesi\u00F3n (al guardar el informe pasan a ser suyas; las que no use ning\u00FAn bloque se borran). */
 var HPEND=null;
+/* ---------- Modelos sem\u00E1nticos del informe (barra lateral) ----------
+   Como en Excel: cada informe tiene los suyos (Draco los guarda en INFORMES_MODELOS, se copian con
+   \u00ABGuardar como\u00BB y se borran con el informe). Junto a los cubos del proyecto, son los modelos que
+   pueden usar las Tablas, Gr\u00E1ficos y KPI Draco. */
+var SM={list:null,cubes:null,key:'',loading:false,err:null};
+function cubeOpts(cubes,sel,opt){
+  var c=(cubes||[]).filter(function(x){ return x.kind!=='model'; }), m=(cubes||[]).filter(function(x){ return x.kind==='model'; });
+  var g=function(lbl,l){ return l.length?'<optgroup label="'+esc(lbl)+'">'+l.map(function(x){ return opt(x.name,x.name,x.name===sel); }).join('')+'</optgroup>':''; };
+  return g('Cubos',c)+g('Modelos sem\u00E1nticos',m);
+}
+function smInvalidate(){ SM.list=null; SM.cubes=null; SM.err=null; if(typeof DFE!=='undefined') DFE.cubes=null; if(typeof DVV!=='undefined') DVV.cubes=null; }
+function smLoad(){
+  if(!HOSTED||SM.loading) return;
+  SM.loading=true; SM.err=null; var key=hostScope().join(',');
+  Promise.all([hostScope().length?hostCall('sm.list',{scope:hostScope()}):Promise.resolve([]), dtCall('dt.cubes')]).then(function(r){
+    SM.list=r[0]||[]; SM.cubes=(r[1]||[]).filter(function(x){ return x.kind!=='model'; }); SM.key=key; SM.loading=false; smRender();
+  },function(e){ SM.loading=false; SM.err=e; smRender(); });
+}
+function smRender(){
+  var el=$('smBody'); if(!el) return;
+  if(!HOSTED){ el.innerHTML='<p class="sm-empty">Los modelos sem\u00E1nticos se gestionan dentro de Draco Planning.</p>'; return; }
+  if(SM.key!==hostScope().join(',')) smInvalidate();
+  if(SM.err){ el.innerHTML='<p class="sm-empty">No se pudieron leer los modelos: '+esc(SM.err.message||'error')+' <button class="linkbtn" data-sm="reload">Reintentar</button></p>'; return; }
+  if(!SM.list){ el.innerHTML='<p class="sm-empty">Cargando\u2026</p>'; smLoad(); return; }
+  var h='<div class="sm-gh">Modelos del informe</div>';
+  h+=SM.list.length?SM.list.map(function(m){
+    var o=m.origin&&m.origin.kind?(' \u00B7 '+esc(m.origin.kind==='git'?'Git':m.origin.kind==='file'?'fichero':m.origin.kind)):'';
+    return '<div class="sm-it" title="'+esc(m.name)+'"><span class="nm">'+esc(m.name)+'<span class="sub">'+o+'</span></span><button class="x" data-sm="del" data-id="'+esc(m.id)+'" title="Eliminar el modelo del informe">\u2715</button></div>';
+  }).join(''):'<p class="sm-empty">Este informe todav\u00EDa no tiene modelos propios.</p>';
+  h+='<div class="sm-gh">Cubos del proyecto</div>';
+  h+=(SM.cubes||[]).length?SM.cubes.map(function(c){ return '<div class="sm-it" title="'+esc(c.name)+'"><span class="nm">'+esc(c.name)+'</span></div>'; }).join(''):'<p class="sm-empty">El proyecto no tiene cubos.</p>';
+  el.innerHTML=h;
+}
+$('smBody').addEventListener('click',function(e){
+  var b=e.target.closest('[data-sm]'); if(!b) return; var a=b.getAttribute('data-sm');
+  if(a==='reload'){ smInvalidate(); smRender(); return; }
+  if(a==='del'){
+    var id=b.getAttribute('data-id'), m=(SM.list||[]).filter(function(x){ return x.id===id; })[0]; if(!m) return;
+    if(!confirm('\u00BFEliminar el modelo sem\u00E1ntico \u00AB'+m.name+'\u00BB de este informe? Las Tablas y KPI Draco que lo usen dejar\u00E1n de poder editarse.')) return;
+    hostCall('sm.delete',{id:id}).then(function(){ smInvalidate(); smRender(); setStatus('Modelo eliminado.',3000); },function(err){ hostHandleErr(err,function(){}); });
+  }
+});
 function hostOwner(){ if(HREP&&HREP.id) return HREP.id; if(!HPEND) HPEND='PEND:'+Date.now().toString(36)+Math.random().toString(36).slice(2,10); return HPEND; }
 function hostScope(){ return [HREP&&HREP.id,HPEND].filter(Boolean); }
 function hostDetach(){ if(!HOSTED) return; HREP=null; HPEND=null; hostSavedText=null; hostRefresh(); }
 function hostRefresh(){
   if(!HOSTED) return;
+  if(SM.key&&SM.key!==hostScope().join(',')){ smInvalidate(); if(sbState.open==='models') smRender(); }
   var dirty=false;
   if(currentSpec){ try{ dirty=(hostSavedText===null)||JSON.stringify(hostSpec())!==hostSavedText; }catch(e){ dirty=true; } }
   $('hostDot').hidden=!dirty; $('hostName').textContent=HREP?HREP.nombre:(currentSpec?'Sin guardar':'Sin informe'); $('hostName').title=HREP?HREP.nombre:'';
@@ -7759,7 +7822,8 @@ function hostHandleErr(e,retry){
 async function hostDoSave(id,nombre,descripcion){
   var spec=hostSpec(), bytes=new Blob([JSON.stringify(spec)]).size;
   if(bytes>HMAX) throw hostErr('TOO_BIG','El informe ocupa '+Math.round(bytes/1024)+' KB y el m\u00E1ximo es '+Math.round(HMAX/1000)+' KB (suele deberse a muchas filas escritas a mano).');
-  var r=await hostCall('save',{id:id,nombre:nombre,descripcion:descripcion,spec:spec,owner:HPEND});
+  /* from: con \u00ABGuardar como\u00BB, el informe de origen (Draco copia sus modelos sem\u00E1nticos al nuevo) */
+  var r=await hostCall('save',{id:id,nombre:nombre,descripcion:descripcion,spec:spec,owner:HPEND,from:(!id&&HREP)?HREP.id:null});
   HREP={id:r.id,nombre:r.nombre,descripcion:r.descripcion||''}; HPEND=null;
   /* «Guardar como»: Draco ha copiado las Tablas Draco del otro informe y la p\u00E1gina apunta ya a las copias */
   if(r.spec){ var th=currentSpec.theme; currentSpec=r.spec; if(th!==undefined&&currentSpec.theme===undefined) currentSpec.theme=th; if(typeof DTV!=='undefined') DTV.list=null; loadPreview(); }

@@ -69,7 +69,7 @@ const Informes = {
         }
         this.ensureP = (async () => {
             try {
-                await Promise.all([this.TABLE, this.FAV_TABLE, "TABLAS_DRACO"].map(t => Provider.runQuery(DracoSchema.ddl(t))));
+                await Promise.all([this.TABLE, this.FAV_TABLE, "TABLAS_DRACO", "INFORMES_MODELOS"].map(t => Provider.runQuery(DracoSchema.ddl(t))));
                 try { sessionStorage.setItem(key, "1"); } catch (e) { /* nada */ }
             } catch (e) { /* ver nota arriba */ }
         })();

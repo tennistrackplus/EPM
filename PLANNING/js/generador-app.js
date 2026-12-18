@@ -138,7 +138,7 @@ const GeneradorApp = {
         if (this.pendingInformeId) { qs.set("informe_id", this.pendingInformeId); this.pendingInformeId = null; }
         document.getElementById("toolEmpty").hidden = true;
         frame.hidden = false;
-        qs.set("v", "20261027d");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
+        qs.set("v", "20261218sm");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
         frame.src = "informes-herramienta.html?" + qs.toString();
     },
 
@@ -204,6 +204,8 @@ const GeneradorApp = {
             case "save": {
                 const r = await Informes.save({ id: p.id || null, projectId: pid, nombre: p.nombre, descripcion: p.descripcion, spec: p.spec });
                 // Tablas Draco del informe alineadas con sus bloques (asociar las nuevas, copiar las de otro informe, borrar las que no usa)
+                // Modelos semánticos del informe: los pendientes pasan a ser suyos; con «Guardar como», copia de los del otro
+                await InformesModelos.syncOwned(pid, r.id, { pending: p.owner || null, from: p.from || null });
                 const sync = await DracoTables.syncOwned(pid, r.id, p.spec, p.owner || null);
                 if (sync.spec) {       // «Guardar como»: la página apunta ya a las copias
                     await Informes.save({ id: r.id, projectId: pid, nombre: r.nombre, descripcion: r.descripcion, spec: sync.spec });
@@ -214,9 +216,15 @@ const GeneradorApp = {
             case "delete":
                 await Informes.remove(p.id, pid);
                 await DracoTables.removeOwned(pid, p.id);          // sus Tablas Draco también
+                await InformesModelos.removeOwned(pid, p.id);      // y sus modelos semánticos
                 return { id: p.id };
             case "fl.list":
                 return InformesFlujos.handle(this.currentProject, op, p);     // el editor elige un flujo de carga
+            case "sm.list":
+            case "sm.get":
+            case "sm.save":
+            case "sm.delete":
+                return InformesModelos.handle(this.currentProject, op, p);    // modelos semánticos del informe (barra lateral)
             case "tu.list":
             case "tu.describe":
                 return InformesDatos.handle(this.currentProject, op, p);      // el editor elige la vista de una actualización de tablas

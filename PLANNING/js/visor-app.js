@@ -312,7 +312,7 @@ const VisorApp = {
         const frame = document.getElementById("viewerFrame");
         if (this.viewerReady) return this.viewerReady;
         this.viewerReady = new Promise((resolve) => { this._resolveReady = resolve; });
-        frame.src = "informes-herramienta.html?mode=viewer&v=20261027d";   // la versión evita una herramienta antigua en caché
+        frame.src = "informes-herramienta.html?mode=viewer&v=20261218sm";   // la versión evita una herramienta antigua en caché
         return this.viewerReady;
     },
 
@@ -320,6 +320,8 @@ const VisorApp = {
         if (!this.currentProject) return;
         const retry = () => this.openInforme(id);
         this.currentId = id;
+        // Modelos semánticos de este informe: los ven sus Tablas y KPI Draco (ver DracoTables.cubes)
+        if (window.DracoTables) DracoTables.scope = [id];
         this.notFound = false;
         this.renderList();
         this.updateToolbar();
