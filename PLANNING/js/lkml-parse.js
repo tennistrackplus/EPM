@@ -103,17 +103,18 @@ const LkmlParse = {
 
     parseHierarchies(dimBody) {
         const hierarchies = [];
-        const hierRe = /#\s*Jerarquía\s*"([^"]+)":\s*\n((?:\s*#\s*\d+\.\s*.+\n?)+)/g;
+        // Con «Valor vacío»: # Jerarquía "Nombre" (vacío: "---"):  (mismo formato que el add-in)
+        const hierRe = /#\s*Jerarquía\s*"([^"]+)"(?:\s*\(vacío:\s*"([^"]*)"\))?:\s*\n((?:\s*#\s*\d+\.\s*.+\n?)+)/g;
         let m;
         while ((m = hierRe.exec(dimBody))) {
             const levels = [];
             const lvlRe = /#\s*\d+\.\s*(.+)/g;
             let lm;
-            while ((lm = lvlRe.exec(m[2]))) {
+            while ((lm = lvlRe.exec(m[3]))) {
                 const label = lm[1].trim();
                 levels.push({ label, colId: this.bqIdentifier(label) });
             }
-            if (levels.length) hierarchies.push({ name: m[1], levels });
+            if (levels.length) hierarchies.push(Object.assign({ name: m[1], levels }, m[2] && m[2].trim() ? { emptyValue: m[2].trim() } : {}));
         }
         return hierarchies;
     },

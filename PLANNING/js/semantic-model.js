@@ -51,13 +51,16 @@ const SemanticModel = {
                 .map(h => {
                     let niveles = [];
                     try { niveles = JSON.parse(h.NIVELES_JSON || "[]"); } catch (e) { niveles = []; }
-                    return {
+                    const hier = {
                         name: h.JERARQUIA,
                         levels: niveles.map((colId, idx) => {
                             const f = fields.find(x => Provider.toIdentifier(x.name) === colId);
                             return { level: idx + 1, attribute: f ? f.name : colId, column: colId };
                         })
                     };
+                    // «Valor vacío» de la jerarquía (el mismo hier.emptyValue del modelo semántico del add-in)
+                    if (h.VALOR_VACIO) hier.empty_value = h.VALOR_VACIO;
+                    return hier;
                 });
 
             return {
@@ -202,7 +205,7 @@ const SemanticModel = {
             if (dimIds.length) {
                 const inList = dimIds.map(id => `'${Provider.esc(id)}'`).join(", ");
                 hierarchyRows = await Provider.runQuery(`
-                    SELECT DIMENSION_ID, JERARQUIA, NIVELES_JSON
+                    SELECT *
                     FROM ${Provider.qualifyControl("JERARQUIAS")}
                     WHERE DIMENSION_ID IN (${inList})`);
             }
