@@ -5238,7 +5238,9 @@ function computeGroupingSetDimensionsAndHierarchies(relGrid) {
     // NIVEL=1 seguidos (aunque sean de la misma dimensión) rompen el tramo
     // y se tratan como dos tramos de longitud 1 -igual que si fueran de
     // dimensiones distintas-, sin generar ningún subtotal automático.
-    function pushHierarchyRunLengths(logical, out) {
+    // runMeta: dimensión y eje de cada tramo (para «Solo hojas», ver más abajo)
+    const runMeta = [];
+    function pushHierarchyRunLengths(logical, out, axis) {
         let lastDim = "";
         let lastLevel = 0;
         let contador = 0;
@@ -5248,18 +5250,18 @@ function computeGroupingSetDimensionsAndHierarchies(relGrid) {
             if (contador > 0 && f.Dimension === lastDim && nivel === lastLevel + 1) {
                 contador++;
             } else {
-                if (contador > 0) out.push(contador);
+                if (contador > 0) { out.push(contador); runMeta.push({ dim: lastDim, axis }); }
                 contador = 1;
             }
             lastDim = f.Dimension;
             lastLevel = nivel;
         }
-        if (contador > 0) out.push(contador);
+        if (contador > 0) { out.push(contador); runMeta.push({ dim: lastDim, axis }); }
     }
 
     const hierarchies = [];
-    pushHierarchyRunLengths(logicalRows, hierarchies);
-    pushHierarchyRunLengths(logicalCols, hierarchies);
+    pushHierarchyRunLengths(logicalRows, hierarchies, "Rows");
+    pushHierarchyRunLengths(logicalCols, hierarchies, "Columns");
 
     // ---- HIERARCHIES ACUM ----
     const hierarchiesAcum = [];
@@ -5270,6 +5272,19 @@ function computeGroupingSetDimensionsAndHierarchies(relGrid) {
     }
 
     let combinations = generateHierarchyCombinations(hierarchies);
+
+    // «Solo hojas» (opción de la jerarquía): de esa jerarquía solo el conjunto de su
+    // nivel más bajo (las hojas; con «valor vacío», cada rama acaba en su nivel),
+    // sin los conjuntos de los nodos padre. BigQuery no los calcula.
+    try {
+        const leaves = dracoLeavesOnlyDims();
+        if (leaves.Rows.size || leaves.Columns.size) {
+            const full = runMeta.map((m, i) => hierarchies[i] > 1 && leaves[m.axis].has(String(m.dim).toUpperCase()));
+            if (full.some(Boolean)) combinations = combinations.filter(item => item.every((depth, i) => !full[i] || depth === hierarchies[i]));
+        }
+    } catch (e) {
+        console.warn("[Draco] No se pudo aplicar «Solo hojas» a los GROUPING SETS:", e);
+    }
 
     // Filtro por nodos de la jerarquía: sin conjuntos por ENCIMA del nivel
     // más alto filtrado (minPos) de cada tramo (ver dracoFilterRootValues).
@@ -5939,6 +5954,26 @@ function dracoAllMembersDims() {
         if (p[0] !== "rows" && p[0] !== "columns") return;
         const D = String(p[1] || "").toUpperCase();
         if (used.has(D)) out.add(D);
+    });
+    return out;
+}
+
+/**
+ * «Solo hojas» de las jerarquías (fieldOptions["zona|DIM|JERARQUÍA"].leavesOnly).
+ * Devuelve las dimensiones marcadas por eje de ReportState: la zona «rows» del
+ * panel es ReportState.Columns y la zona «columns» es ReportState.Rows (herencia del VBA).
+ */
+function dracoLeavesOnlyDims() {
+    const out = { Rows: new Set(), Columns: new Set() };
+    const rs = window.ReportStore;
+    if (!rs || !rs.getReport || ReportState.ReportId === null || ReportState.ReportId === undefined) return out;
+    const rep = rs.getReport(ReportState.ReportId);
+    const fo = (rep && rep.design && rep.design.fieldOptions) || {};
+    Object.keys(fo).forEach(k => {
+        if (!fo[k] || !fo[k].leavesOnly) return;
+        const p = k.split("|");
+        const axis = p[0] === "rows" ? "Columns" : p[0] === "columns" ? "Rows" : null;
+        if (axis) out[axis].add(String(p[1] || "").toUpperCase());
     });
     return out;
 }
