@@ -14082,7 +14082,9 @@ async function guardarPlanificacion(event) {
             showPlanningValidationBadge(false, detalle);
             return;
         }
-        showPlanningValidationBadge(true, "");
+        // Validación correcta: sin aviso aquí. Mientras el aviso está abierto Excel
+        // no atiende el refresco (tiempo muerto); el único aviso de éxito es
+        // «Guardado», al final, cuando ya se han refrescado los informes.
 
         // INSERT (Opción A: columnas fijas por dimensión) — se escribe el
         // texto en EDIT_REPORT!J1 (para poder revisarlo/depurarlo) Y se
@@ -14112,7 +14114,7 @@ async function guardarPlanificacion(event) {
             );
             return; // no se vacía el registro: las celdas se quedan en cian para poder reintentar
         }
-        showPlanningValidationBadge(true, "", "Guardado", "Los datos se han escrito en la tabla de hechos");
+        // El aviso «Guardado» se muestra al final, tras refrescar (ver arriba)
 
         // Tabla legible (celda | color anterior) — SOLO en "Guardar", antes
         // de que flushDracoPlanningModifiedCells vacíe el registro.
@@ -14139,6 +14141,7 @@ async function guardarPlanificacion(event) {
                 console.error(`[Draco] Error refrescando el informe ${reportId} tras guardar planificación:`, e);
             }
         }
+        showPlanningValidationBadge(true, "", "Guardado", "Los datos se han escrito en la tabla de hechos");
     } catch (e) {
         console.error("[Draco] Error en guardarPlanificacion:", e);
     } finally {
