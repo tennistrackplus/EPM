@@ -41,47 +41,98 @@
  * ========================================================================== */
 
 /**
- * Traducción de LoadJson: separa los nombres de campo ("name":"...") y los
- * valores ("v":"...") del JSON crudo de BigQuery, y construye una lista
- * "en árbol" (indentada) deduplicando cada nivel frente al valor anterior,
- * igual que hacía el bucle de Ultimos()/Valores() en VBA.
+ * Lee la respuesta de BigQuery (jobs.query) como { names, rows }, donde
+ * rows es un array de filas y cada fila un array de valores (string o null).
+ * ANTES se buscaba el literal "v":"..." con una expresión regular, que se
+ * saltaba los {"v": null}: en las jerarquías irregulares (niveles inferiores
+ * a NULL) eso desalineaba las columnas y el árbol volvía a pintarse desde el
+ * nivel 1. Si el texto no es JSON válido se usa una lectura por expresión
+ * regular que SÍ cuenta los null.
  */
-function loadJsonTree(json) {
-    const fieldMatches = [...json.matchAll(/"name":\s*"([^"]+)"/g)];
-    const campos = fieldMatches.map(m => m[1]);
+function parseBqRows(json) {
+    const text = String(json || "");
+    try {
+        const p = JSON.parse(text);
+        const names = ((p && p.schema && p.schema.fields) || []).map(f => f.name);
+        const rows = ((p && p.rows) || []).map(r => (r.f || []).map(c => {
+            const v = c ? c.v : null;
+            return (v === null || v === undefined) ? null : String(v);
+        }));
+        return { names, rows };
+    } catch (e) { /* no es JSON: lectura por regex */ }
 
-    if (campos.length === 0) return [];
+    const names = [...text.matchAll(/"name":\s*"([^"]+)"/g)].map(m => m[1]);
+    const values = [...text.matchAll(/"v":\s*(null|"((?:[^"\\]|\\.)*)")/g)].map(m => {
+        if (m[1] === "null") return null;
+        try { return JSON.parse('"' + m[2] + '"'); } catch (e2) { return m[2]; }
+    });
+    const rows = [];
+    const n = names.length;
+    if (n > 0) {
+        for (let i = 0; i + n <= values.length; i += n) rows.push(values.slice(i, i + n));
+    }
+    return { names, rows };
+}
 
-    const ultimos = campos.map(() => "");
-    const valores = campos.map(() => "");
+/**
+ * Construye el árbol de miembros (deduplicado por RUTA, no por "valor
+ * anterior") y lo devuelve aplanado en orden de recorrido en profundidad:
+ * [{ attribute, value, depth, label? }]. Un NULL en un nivel corta la rama:
+ * ni se pinta ese nivel ni los siguientes (jerarquías irregulares).
+ * layout.levels: [{ idCol, txtCol, attribute }] (txtCol -1 = sin texto).
+ */
+function buildMemberTree(parsed, layout) {
+    const names = parsed.names || [];
+    const levels = (layout && layout.levels) || names.map((nm, i) => ({ idCol: i, txtCol: -1, attribute: nm }));
+    const root = { children: new Map() };
 
-    const valueMatches = [...json.matchAll(/"v":\s*"([^"]*)"/g)];
-
-    const items = [];
-    let nivel = 0;
-
-    for (const m of valueMatches) {
-        valores[nivel] = m[1];
-        nivel++;
-
-        if (nivel > campos.length - 1) {
-            for (let i = 0; i < campos.length; i++) {
-                if (valores[i] !== ultimos[i]) {
-                    items.push({
-                        text: " ".repeat(i * 4) + valores[i],
-                        attribute: campos[i],
-                        value: valores[i]
-                    });
-
-                    ultimos[i] = valores[i];
-                    for (let j = i + 1; j < campos.length; j++) ultimos[j] = "";
-                }
+    for (const row of (parsed.rows || [])) {
+        let node = root;
+        for (let i = 0; i < levels.length; i++) {
+            const L = levels[i];
+            const raw = row[L.idCol];
+            if (raw === null || raw === undefined || String(raw) === "") break;
+            if (L.empty && L.empty.has(String(raw).trim())) break;    // «valor vacío» de la jerarquía = NULL
+            const v = String(raw);
+            let child = node.children.get(v);
+            if (!child) {
+                child = {
+                    attribute: names[L.idCol] || L.attribute,
+                    value: v,
+                    label: null,
+                    depth: i,
+                    children: new Map()
+                };
+                node.children.set(v, child);
             }
-            nivel = 0;
+            if (L.txtCol >= 0 && child.label === null) {
+                const t = row[L.txtCol];
+                if (t !== null && t !== undefined && String(t) !== "" && !(L.empty && L.empty.has(String(t).trim()))) child.label = String(t);
+            }
+            node = child;
         }
     }
 
-    return items;
+    const out = [];
+    const walk = (node) => {
+        node.children.forEach(ch => {
+            const item = { attribute: ch.attribute, value: ch.value, depth: ch.depth };
+            if (ch.label !== null) item.label = ch.label;
+            out.push(item);
+            walk(ch);
+        });
+    };
+    walk(root);
+    return out;
+}
+
+/**
+ * Compatibilidad (la usa calcEditor.js): lista {text, attribute, value,
+ * depth} con el texto sangrado como antes, ya sin el fallo de los NULL.
+ */
+function loadJsonTree(json) {
+    return buildMemberTree(parseBqRows(json), null)
+        .map(it => Object.assign({ text: " ".repeat(it.depth * 4) + it.value }, it));
 }
 
 /**
@@ -207,13 +258,66 @@ const FilterModal = {
             // TANTO el diálogo (mensaje "ready") COMO los datos (lo que
             // termine último de los dos).
             const itemsPromise = (async () => {
-                const sql = await window.ExcelService.buildFilterValuesSQL(fieldData.dim, fieldData.name);
-                if (!sql) {
-                    console.error("FilterModal: no se ha encontrado el atributo o jerarquía.", fieldData);
-                    return null; // null = error, distinto de "sin resultados" ([])
+                // Con columnas de texto (selector ID / Texto / ID y texto del
+                // diálogo); el filtro se sigue guardando por ID.
+                let query = null;
+                try {
+                    query = await window.ExcelService.buildFilterValuesQuery(fieldData.dim, fieldData.name);
+                } catch (e) {
+                    console.warn("FilterModal: consulta con textos no disponible, se usa la básica:", e);
                 }
-                const json = await window.ExcelService.executeSQL(sql);
-                return loadJsonTree(json);
+                if (!query || !query.sql) {
+                    // Consulta básica (sin columnas de texto), la de siempre
+                    const sql = await window.ExcelService.buildFilterValuesSQL(fieldData.dim, fieldData.name);
+                    if (!sql) throw new Error(`No se encuentra «${fieldData.dim}.${fieldData.name}» en el modelo semántico activo.`);
+                    query = { sql, levels: null };
+                }
+                // «Valor vacío» de las jerarquías del modelo ("---"): se trata como NULL al construir el árbol
+                try {
+                    const emp = (typeof dracoHierarchyEmptyTokens === "function") ? dracoHierarchyEmptyTokens(null) : new Map();
+                    (query.levels || []).forEach(L => { L.empty = emp.get((String(fieldData.dim) + "|" + String(L.attribute)).toUpperCase()) || null; });
+                } catch (e) { /* sin valor vacío */ }
+                // Caché de miembros de la sesión (commands.js): mismo SQL y
+                // conexión = sin volver a consultar; se vacía al cerrar sesión
+                const runQuery = sql => (typeof window.dracoMemberQuery === "function")
+                    ? window.dracoMemberQuery(sql, "[FILTRO]")
+                    : window.ExcelService.executeSQL(sql, "Valores de filtro");
+                let json;
+                try {
+                    json = await runQuery(query.sql);
+                } catch (e) {
+                    // Si falla la consulta con columnas de texto, se reintenta la
+                    // básica antes de dar error (el filtro sigue siendo por ID).
+                    if (!(query.levels || []).some(L => L.txtCol >= 0)) throw e;
+                    console.warn("FilterModal: falló la consulta con textos; se reintenta sin textos:", e);
+                    const sql = await window.ExcelService.buildFilterValuesSQL(fieldData.dim, fieldData.name);
+                    if (!sql) throw e;
+                    json = await runQuery(sql);
+                    query = { sql, levels: null };
+                }
+                const items = buildMemberTree(parseBqRows(json), query);
+                // SAP: jerarquía de SAP en una columna -> profundidad de cada nodo (árbol)
+                if (window.DracoSapReport && window.DracoSapReport.ensureTreeDepth) await window.DracoSapReport.ensureTreeDepth(fieldData.dim, items);
+                // Cálculos entre miembros (del informe y del modelo, p. ej.
+                // OIBDA = [Ingresos] - [Gastos]): se ofrecen como un miembro más
+                // al final de la lista. Si se filtra, el cálculo solo sale
+                // cuando está elegido (ver dracoCalcAllowedByFilters).
+                try {
+                    // También en las jerarquías: los cálculos de cada nivel, con
+                    // el atributo de ese nivel, como nodos raíz al final.
+                    if (typeof window.dracoCalcsForField === "function") {
+                        const reportId = (typeof TaskPaneApp !== "undefined") ? TaskPaneApp.currentReportId : null;
+                        const single = (items[0] && items[0].attribute) || fieldData.name;
+                        const have = new Set(items.map(i => String(i.attribute).toUpperCase() + "|" + String(i.value).toUpperCase()));
+                        window.dracoCalcsForField(reportId, fieldData.dim, fieldData.name).forEach(({ calc, attr }) => {
+                            const n = String(calc.name || "").trim();
+                            const a = fieldData.isHierarchy ? attr : single;
+                            const k = String(a).toUpperCase() + "|" + n.toUpperCase();
+                            if (n && !have.has(k)) { items.push({ attribute: a, value: n, depth: 0, calc: true }); have.add(k); }
+                        });
+                    }
+                } catch (e) { console.warn("FilterModal: no se pudieron añadir los cálculos:", e); }
+                return items;
             })();
             // Si displayDialogAsync fallara (ver más abajo) antes de que llegue
             // "ready", nadie más leería el resultado/error de itemsPromise —
@@ -221,7 +325,7 @@ const FilterModal = {
             // consola; el error real, si lo hay, ya se habrá logueado arriba.
             itemsPromise.catch(() => {});
 
-            const dialogUrl = new URL("filterDialog.html", window.location.href).href;
+            const dialogUrl = new URL("filterDialog.html?v=" + encodeURIComponent((typeof DRACO_BUILD !== "undefined" ? DRACO_BUILD : "1")), window.location.href).href;
 
             Office.context.ui.displayDialogAsync(
                 dialogUrl,
@@ -258,14 +362,6 @@ const FilterModal = {
                             // .then() se resuelve al instante.
                             itemsPromise.then((items) => {
                                 if (settled) return; // el usuario ya canceló mientras tanto
-                                if (items === null) {
-                                    // buildFilterValuesSQL no encontró el campo: no
-                                    // hay nada que mostrar, se cierra el diálogo.
-                                    settled = true;
-                                    closeDialog();
-                                    resolve(null);
-                                    return;
-                                }
                                 dialog.messageChild(JSON.stringify({
                                     items,
                                     fieldData: { dim: fieldData.dim, name: fieldData.name, isHierarchy: fieldData.isHierarchy },
@@ -273,11 +369,17 @@ const FilterModal = {
                                     initialSearch: fieldData.initialSearch || ""
                                 }));
                             }, (err) => {
+                                // Antes se cerraba la ventana sin decir nada: ahora
+                                // se queda abierta y muestra el motivo.
                                 console.error("Error cargando valores de filtro:", err);
                                 if (settled) return;
-                                settled = true;
-                                closeDialog();
-                                resolve(null);
+                                try {
+                                    dialog.messageChild(JSON.stringify({ error: String((err && err.message) || err || "Error cargando los valores.") }));
+                                } catch (e) {
+                                    settled = true;
+                                    closeDialog();
+                                    resolve(null);
+                                }
                             });
                             return;
                         }

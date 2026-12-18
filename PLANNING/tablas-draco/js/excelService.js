@@ -94,6 +94,10 @@ function existsAttribute(atribGrid, dimension, attributeName) {
     return false;
 }
 
+function svcSelAs(expr, name) {
+    return (!name || String(expr) === String(name)) ? String(expr) : String(expr) + " AS " + name;
+}
+
 function buildAttributeSQL(atribGrid, dimension, attributeName) {
     const lastRow = lastRowInColumnValues(atribGrid, 1);
     let project = "", dataset = "", table = "", field = "";
@@ -148,6 +152,135 @@ function buildHierarchySQL(hierGrid, dimension, hierarchy) {
     sql += fields.map(f => "    " + f).join("," + SVC_CRLF);
 
     return sql;
+}
+
+/* ---------------------------------------------------------------------
+ * Consulta de valores para el FILTRO con su texto (ID / Texto / ID y texto)
+ * ---------------------------------------------------------------------
+ * Igual que buildAttributeSQL/buildHierarchySQL, pero añade detrás de cada
+ * columna de ID la columna de texto que define el modelo semántico
+ * (dimensión: textAttribute de su clave; jerarquía: levels[i].textAttribute),
+ * con alias __draco_txt_N. El filtro se sigue construyendo SIEMPRE por ID:
+ * el texto solo se usa para mostrar y buscar en el diálogo.
+ * Devuelve { sql, levels:[{ attribute, idCol, txtCol }] } (txtCol = -1 si
+ * ese nivel no tiene texto) o null si no existe el campo.
+ * ------------------------------------------------------------------- */
+
+function svcUp(v) {
+    return String(v === null || v === undefined ? "" : v).trim().toUpperCase();
+}
+
+function svcActiveDimensionField(dimension) {
+    try {
+        const store = window.SemanticModelStore;
+        const name = store.getActiveModelName();
+        const model = name ? store.getModel(name) : null;
+        if (!model || !Array.isArray(model.fields)) return null;
+        return model.fields.find(f => f.enabled && f.type === "DIMENSION" && svcUp(f.name) === svcUp(dimension)) || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+// DIM_FIELD (expresión SQL) de un atributo, leído de MODEL_ATRIBUTES.
+function svcAttributeDimField(atribGrid, dimension, attributeName) {
+    const lastRow = lastRowInColumnValues(atribGrid, 1);
+    for (let R = 2; R <= lastRow; R++) {
+        if (svcUp(cellValue(atribGrid, R, 2)) === svcUp(dimension)
+            && svcUp(cellValue(atribGrid, R, 3)) === svcUp(attributeName)) {
+            return String(cellValue(atribGrid, R, 7) || "").trim();
+        }
+    }
+    return "";
+}
+
+// Atributo de texto de un atributo: el textAttribute de la dimensión si es
+// su clave; si no, el de algún nivel de jerarquía que use ese atributo.
+function svcTextAttributeFor(field, attrName) {
+    if (!field) return "";
+    const attrs = field.attributes || [];
+    const attr = attrs.find(a => svcUp(a.name) === svcUp(attrName));
+    if (attr && attr.isKey && field.textAttribute && svcUp(field.textAttribute) !== svcUp(attrName)) {
+        return field.textAttribute;
+    }
+    for (const h of (field.hierarchies || [])) {
+        for (const l of (h.levels || [])) {
+            if (svcUp(l.attribute) === svcUp(attrName) && l.textAttribute && svcUp(l.textAttribute) !== svcUp(attrName)) {
+                return l.textAttribute;
+            }
+        }
+    }
+    return "";
+}
+
+function svcBuildIdTextSQL(project, dataset, table, idFields, txtFields, idNames) {
+    const select = [];
+    const levels = [];
+    const orderBy = [];
+    idFields.forEach((idf, i) => {
+        const name = (idNames && idNames[i]) || idf;
+        const lvl = { idCol: select.length, txtCol: -1, attribute: name };
+        const sel = svcSelAs(idf, name);
+        select.push("    " + sel);
+        orderBy.push(sel === String(idf) ? idf : name);
+        if (txtFields[i]) {
+            lvl.txtCol = select.length;
+            select.push("    " + txtFields[i] + " AS __draco_txt_" + (i + 1));
+        }
+        levels.push(lvl);
+    });
+    const sql = "SELECT DISTINCT" + SVC_CRLF
+        + select.join("," + SVC_CRLF) + SVC_CRLF
+        + "FROM " + Provider.qualify(project, dataset, table) + SVC_CRLF
+        + "ORDER BY" + SVC_CRLF
+        + orderBy.map(f => "    " + f).join("," + SVC_CRLF);
+    return { sql, levels };
+}
+
+function buildAttributeQueryWithText(atribGrid, dimension, attributeName) {
+    const lastRow = lastRowInColumnValues(atribGrid, 1);
+    let project = "", dataset = "", table = "", field = "";
+    for (let R = 2; R <= lastRow; R++) {
+        if (svcUp(cellValue(atribGrid, R, 2)) === svcUp(dimension)
+            && svcUp(cellValue(atribGrid, R, 3)) === svcUp(attributeName)) {
+            project = cellValue(atribGrid, R, 4);
+            dataset = cellValue(atribGrid, R, 5);
+            table = cellValue(atribGrid, R, 6);
+            field = cellValue(atribGrid, R, 7);
+            break;
+        }
+    }
+    const dimField = svcActiveDimensionField(dimension);
+    const textAttr = svcTextAttributeFor(dimField, attributeName);
+    const textField = textAttr ? svcAttributeDimField(atribGrid, dimension, textAttr) : "";
+    return svcBuildIdTextSQL(project, dataset, table, [field], [textField], [attributeName]);
+}
+
+function buildHierarchyQueryWithText(hierGrid, atribGrid, dimension, hierarchy) {
+    const lastRow = lastRowInColumnValues(hierGrid, 1);
+    const fields = [], names = [];
+    let project = "", dataset = "", table = "";
+    for (let R = 2; R <= lastRow; R++) {
+        if (svcUp(cellValue(hierGrid, R, 4)) === svcUp(dimension)
+            && svcUp(cellValue(hierGrid, R, 2)) === svcUp(hierarchy)) {
+            fields.push(cellValue(hierGrid, R, 9));
+            names.push(String(cellValue(hierGrid, R, 11) || cellValue(hierGrid, R, 9)));
+            project = cellValue(hierGrid, R, 6);
+            dataset = cellValue(hierGrid, R, 7);
+            table = cellValue(hierGrid, R, 8);
+        }
+    }
+    const dimField = svcActiveDimensionField(dimension);
+    const hier = dimField ? (dimField.hierarchies || []).find(h => svcUp(h.name) === svcUp(hierarchy)) : null;
+    const txtFields = fields.map((f, i) => {
+        const lvl = hier && hier.levels ? hier.levels[i] : null;
+        if (!lvl) return "";
+        const textAttr = (lvl.textAttribute && svcUp(lvl.textAttribute) !== svcUp(lvl.attribute))
+            ? lvl.textAttribute
+            : svcTextAttributeFor(dimField, lvl.attribute);
+        return textAttr ? svcAttributeDimField(atribGrid, dimension, textAttr) : "";
+    });
+    return svcBuildIdTextSQL(project, dataset, table, fields, txtFields, names);
 }
 
 /* ---------------------------------------------------------------------
@@ -224,11 +357,30 @@ async function svcFetchWithTimeout(url, options) {
 }
 
 async function executeSQLBigQuery(sql) {
+    // Modelo semántico de SAP: los valores de un campo salen de sus miembros (js/sapReport.js)
+    if (typeof window !== "undefined" && window.DracoSapReport) {
+        const sapJson = await window.DracoSapReport.maybeMemberQuery(sql);
+        if (sapJson !== null) return sapJson;
+    }
+    // Databricks (pasarela del cliente): mismo formato de texto que BigQuery.
+    if (typeof Provider !== "undefined" && Provider.isDatabricks && Provider.isDatabricks()) {
+        return await DBX.runQueryRaw(sql);
+    }
+    // Snowflake (pasarela): mismo formato de texto que BigQuery.
+    if (typeof Provider !== "undefined" && Provider.isSnowflake && Provider.isSnowflake()) {
+        return await SF.runQueryRaw(sql);
+    }
+    // Excel / SharePoint (DuckDB en el panel): mismo formato de texto que BigQuery.
+    if (typeof Provider !== "undefined" && Provider.isSharePoint && Provider.isSharePoint()) {
+        return await MSX.runQueryRaw(sql);
+    }
+
     // BigQuery
     const token = BQ.getToken();
 
     if (!token) {
-        throw new Error("No hay una sesión activa de BigQuery. Inicia sesión en el panel primero.");
+        if (BQ.onSessionExpired) BQ.onSessionExpired("no-token");
+        throw new Error("No hay una sesión activa de BigQuery. Conéctate en la pestaña Conexión.");
     }
 
     const projectId = BQ.jobProjectFor(sql);
@@ -251,6 +403,10 @@ async function executeSQLBigQuery(sql) {
     });
     let text = await response.text();
 
+    if (BQ.isAuthError && BQ.isAuthError(response.status, text)) {
+        BQ.onSessionExpired("query");
+        throw BQ.authExpiredError();
+    }
     if (!response.ok) {
         throw new Error("Error de BigQuery (" + response.status + "): " + text);
     }
@@ -285,6 +441,10 @@ async function executeSQLBigQuery(sql) {
         );
         text = await response.text();
 
+        if (BQ.isAuthError && BQ.isAuthError(response.status, text)) {
+            BQ.onSessionExpired("query");
+            throw BQ.authExpiredError();
+        }
         if (!response.ok) {
             throw new Error("Error de BigQuery (" + response.status + "): " + text);
         }
@@ -329,19 +489,28 @@ const ExcelService = {
                 const order = [];
                 const dimensionsMap = {};
 
+                // SAP: el atributo de texto de cada dimensión no se lista
+                // (se pide con «Mostrar ID y texto»).
+                const sapHidden = (window.DracoSapReport && window.DracoSapReport.hiddenAttributes)
+                    ? window.DracoSapReport.hiddenAttributes(modelNameOverride) : null;
+
                 const lastAttrRow = lastRowInColumnValues(atribGrid, 2);
                 for (let R = 2; R <= lastAttrRow; R++) {
                     const dimName = String(cellValue(atribGrid, R, 2)).trim();
                     const attrName = String(cellValue(atribGrid, R, 3)).trim();
                     if (!dimName || !attrName) continue;
+                    if (sapHidden && sapHidden.has(dimName.toUpperCase() + "|" + attrName.toUpperCase())) continue;
 
                     if (!dimensionsMap[dimName]) {
-                        dimensionsMap[dimName] = { dimension: dimName, hierarchies: [], attributes: [] };
+                        dimensionsMap[dimName] = { dimension: dimName, hierarchies: [], attributes: [], labels: {} };
                         order.push(dimName);
                     }
                     if (!dimensionsMap[dimName].attributes.includes(attrName)) {
                         dimensionsMap[dimName].attributes.push(attrName);
                     }
+                    // H: DISPLAY_NAME (descripción). Vacío si coincide con el nombre.
+                    const display = String(cellValue(atribGrid, R, 8) || "").trim();
+                    if (display) dimensionsMap[dimName].labels[attrName] = display;
                 }
 
                 // Nombres de jerarquía (MODEL_HIER, columna B), solo el nivel 1 marca el nombre único
@@ -353,7 +522,7 @@ const ExcelService = {
                     if (!dimName || !hierName || nivel !== 1) continue;
 
                     if (!dimensionsMap[dimName]) {
-                        dimensionsMap[dimName] = { dimension: dimName, hierarchies: [], attributes: [] };
+                        dimensionsMap[dimName] = { dimension: dimName, hierarchies: [], attributes: [], labels: {} };
                         order.push(dimName);
                     }
                     if (!dimensionsMap[dimName].hierarchies.includes(hierName)) {
@@ -369,8 +538,20 @@ const ExcelService = {
                     if (name) measureNames.push(name);
                 }
 
+                // Descripción de las medidas (alias del modelo), si es distinta del nombre
+                const measureLabels = {};
+                try {
+                    const mName = modelNameOverride || window.SemanticModelStore.getActiveModelName();
+                    const model = mName ? window.SemanticModelStore.getModel(mName) : null;
+                    ((model && model.fields) || []).forEach(f => {
+                        if (f && f.type === "MEASURE" && f.alias && String(f.alias).trim() && String(f.alias).trim() !== f.name) {
+                            measureLabels[f.name] = String(f.alias).trim();
+                        }
+                    });
+                } catch (e) { /* sin descripciones: se muestran los nombres */ }
+
                 const dimensionsList = order.map(d => dimensionsMap[d]);
-                dimensionsList.push({ dimension: "MEASURE", hierarchies: [], attributes: measureNames });
+                dimensionsList.push({ dimension: "MEASURE", hierarchies: [], attributes: measureNames, labels: measureLabels });
 
                 return { data: dimensionsList };
             }
@@ -398,6 +579,25 @@ const ExcelService = {
     },
 
     /**
+     * Como buildFilterValuesSQL, pero con las columnas de texto del modelo
+     * (ver buildAttributeQueryWithText / buildHierarchyQueryWithText).
+     * Lo usa el diálogo de filtro (FilterModal) para el selector
+     * ID / Texto / ID y texto. Devuelve null si no existe el campo.
+     */
+    async buildFilterValuesQuery(dimension, name) {
+        const atribGrid = await window.SemanticModelStore.getModelGrid("MODEL_ATRIBUTES");
+        const hierGrid = await window.SemanticModelStore.getModelGrid("MODEL_HIER");
+
+        if (existsAttribute(atribGrid, dimension, name)) {
+            return buildAttributeQueryWithText(atribGrid, dimension, name);
+        }
+        if (existsHierarchy(hierGrid, dimension, name)) {
+            return buildHierarchyQueryWithText(hierGrid, atribGrid, dimension, name);
+        }
+        return null;
+    },
+
+    /**
      * Devuelve los niveles (nivel + nombre de atributo) de una jerarquía
      * concreta, leídos de MODEL_HIER, para poder listarlos en el panel
      * "Opciones de campo" (expandir hasta nivel / mostrar niveles).
@@ -421,7 +621,11 @@ const ExcelService = {
         return levels;
     },
 
-    async executeSQL(sql) {
+    /** kind: tipo de consulta para el diario del Diagnóstico (js/queryJournal.js). */
+    async executeSQL(sql, kind) {
+        if (window.DracoQueryJournal) {
+            return await window.DracoQueryJournal.track(sql, () => executeSQLBigQuery(sql), { kind });
+        }
         return await executeSQLBigQuery(sql);
     },
 
@@ -442,8 +646,10 @@ const ExcelService = {
         // en taskpane.js). Si está vacía o no es una dirección válida, se usa
         // A1. Solo se aplica cuando todavía no hay rrAddress/rcAddress
         // guardados (ver RangeAxis.loadFromAddresses en taskpane.js).
-        let anchorAddress = "";
-        try {
+        // El ancla guardada en el propio informe manda (EDIT_REPORT!E1 es
+        // compartida y cambia al crear otro informe)
+        let anchorAddress = design.anchorAddress || "";
+        if (!anchorAddress) try {
             anchorAddress = await Excel.run(async (context) => {
                 const cell = context.workbook.worksheets.getItem("EDIT_REPORT").getRange("E1");
                 cell.load("values");

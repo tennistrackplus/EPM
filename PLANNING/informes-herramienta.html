@@ -7785,10 +7785,11 @@ function smRender(){
   if(SM.key!==hostScope().join(',')) smInvalidate();
   if(SM.err){ el.innerHTML='<p class="sm-empty">No se pudieron leer los modelos: '+esc(SM.err.message||'error')+' <button class="linkbtn" data-sm="reload">Reintentar</button></p>'; return; }
   if(!SM.list){ el.innerHTML='<p class="sm-empty">Cargando\u2026</p>'; smLoad(); return; }
-  var h='<div class="sm-gh">Modelos del informe</div>';
+  var h='<div class="sm-acts"><button class="btn small" data-sm="new" type="button" title="Crear un modelo sem\u00E1ntico para este informe">+ Nuevo</button><button class="btn ghost small" data-sm="open" type="button" title="Abrir un modelo sem\u00E1ntico (LookML o YAML) desde un fichero o desde Git">\uD83D\uDCC2 Abrir</button></div>';
+  h+='<div class="sm-gh">Modelos del informe</div>';
   h+=SM.list.length?SM.list.map(function(m){
     var o=m.origin&&m.origin.kind?(' \u00B7 '+esc(m.origin.kind==='git'?'Git':m.origin.kind==='file'?'fichero':m.origin.kind)):'';
-    return '<div class="sm-it" title="'+esc(m.name)+'"><span class="nm">'+esc(m.name)+'<span class="sub">'+o+'</span></span><button class="x" data-sm="del" data-id="'+esc(m.id)+'" title="Eliminar el modelo del informe">\u2715</button></div>';
+    return '<div class="sm-it" title="'+esc(m.name)+'"><span class="nm">'+esc(m.name)+'<span class="sub">'+o+'</span></span><button class="x" data-sm="edit" data-name="'+esc(m.name)+'" title="Editar el modelo">\u270E</button><button class="x" data-sm="del" data-id="'+esc(m.id)+'" title="Eliminar el modelo del informe">\u2715</button></div>';
   }).join(''):'<p class="sm-empty">Este informe todav\u00EDa no tiene modelos propios.</p>';
   h+='<div class="sm-gh">Cubos del proyecto</div>';
   h+=(SM.cubes||[]).length?SM.cubes.map(function(c){ return '<div class="sm-it" title="'+esc(c.name)+'"><span class="nm">'+esc(c.name)+'</span></div>'; }).join(''):'<p class="sm-empty">El proyecto no tiene cubos.</p>';
@@ -7797,12 +7798,20 @@ function smRender(){
 $('smBody').addEventListener('click',function(e){
   var b=e.target.closest('[data-sm]'); if(!b) return; var a=b.getAttribute('data-sm');
   if(a==='reload'){ smInvalidate(); smRender(); return; }
+  if(a==='new'||a==='open'||a==='edit'){ smEditor(a==='edit'?null:a, a==='edit'?b.getAttribute('data-name'):null); return; }
   if(a==='del'){
     var id=b.getAttribute('data-id'), m=(SM.list||[]).filter(function(x){ return x.id===id; })[0]; if(!m) return;
     if(!confirm('\u00BFEliminar el modelo sem\u00E1ntico \u00AB'+m.name+'\u00BB de este informe? Las Tablas y KPI Draco que lo usen dejar\u00E1n de poder editarse.')) return;
     hostCall('sm.delete',{id:id}).then(function(){ smInvalidate(); smRender(); setStatus('Modelo eliminado.',3000); },function(err){ hostHandleErr(err,function(){}); });
   }
 });
+/* Editor de modelos del add-in (ventana de Draco): al cerrarlo se vuelve a leer la lista */
+function smEditor(action,select){
+  var owner=hostOwner();
+  dtCallLong('sm.editor',{owner:owner,scope:hostScope(),action:action,select:select}).then(function(r){
+    smInvalidate(); smRender(); if(r&&r.changed) setStatus('Modelos sem\u00E1nticos actualizados.',3000);
+  },function(e){ hostHandleErr(e,function(){ smEditor(action,select); }); });
+}
 function hostOwner(){ if(HREP&&HREP.id) return HREP.id; if(!HPEND) HPEND='PEND:'+Date.now().toString(36)+Math.random().toString(36).slice(2,10); return HPEND; }
 function hostScope(){ return [HREP&&HREP.id,HPEND].filter(Boolean); }
 function hostDetach(){ if(!HOSTED) return; HREP=null; HPEND=null; hostSavedText=null; hostRefresh(); }

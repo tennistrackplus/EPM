@@ -138,7 +138,7 @@ const GeneradorApp = {
         if (this.pendingInformeId) { qs.set("informe_id", this.pendingInformeId); this.pendingInformeId = null; }
         document.getElementById("toolEmpty").hidden = true;
         frame.hidden = false;
-        qs.set("v", "20261218sm");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
+        qs.set("v", "20261218m");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
         frame.src = "informes-herramienta.html?" + qs.toString();
     },
 
@@ -225,6 +225,8 @@ const GeneradorApp = {
             case "sm.save":
             case "sm.delete":
                 return InformesModelos.handle(this.currentProject, op, p);    // modelos semánticos del informe (barra lateral)
+            case "sm.editor":   // el editor de modelos del add-in (crear, abrir LookML/YAML/Git, editar); vuelve al cerrarlo
+                return InformesModeloEditor.open(this.currentProject, { owner: p.owner || null, scope: p.scope || [], action: p.action || null, select: p.select || null });
             case "tu.list":
             case "tu.describe":
                 return InformesDatos.handle(this.currentProject, op, p);      // el editor elige la vista de una actualización de tablas

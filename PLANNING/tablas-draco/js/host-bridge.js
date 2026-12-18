@@ -102,9 +102,20 @@
         return { c: colLettersToIndex(m[1].toUpperCase()), r: parseInt(m[2], 10) - 1 };
     }
 
+    // Límites de Excel: «A:Z» (columnas enteras) y «3:5» (filas enteras) son rangos hasta el final de la hoja
+    const MAX_ROW = 1048575, MAX_COL = 16383;
+
     function parseAddress(address) {
-        const clean = String(address).split("!").pop().trim();
+        const clean = String(address).split("!").pop().trim().replace(/\$/g, "");
         const [a, b] = clean.split(":");
+        if (/^[A-Za-z]+$/.test(a) && (!b || /^[A-Za-z]+$/.test(b))) {
+            const c1 = colLettersToIndex(a.toUpperCase()), c2 = colLettersToIndex((b || a).toUpperCase());
+            return { r1: 0, c1: Math.min(c1, c2), r2: MAX_ROW, c2: Math.max(c1, c2) };
+        }
+        if (/^\d+$/.test(a) && (!b || /^\d+$/.test(b))) {
+            const r1 = parseInt(a, 10) - 1, r2 = parseInt(b || a, 10) - 1;
+            return { r1: Math.min(r1, r2), c1: 0, r2: Math.max(r1, r2), c2: MAX_COL };
+        }
         const start = parseCellRef(a);
         const end = b ? parseCellRef(b) : start;
         return {
@@ -758,6 +769,24 @@
                 return makeRange(r1 + startRow, c1 + startCol, r1 + startRow + rowCount - 1, c1 + startCol + colCount - 1, sheetName);
             },
             getCell(rr, cc) { return makeRange(r1 + rr, c1 + cc, r1 + rr, c1 + cc, sheetName); },
+            // Parte usada DENTRO de este rango (p. ej. getRange("A:Z").getUsedRangeOrNullObject() del add-in)
+            getUsedRangeOrNullObject() {
+                const cells = backingCells(sheetName);
+                let a1 = Infinity, b1 = Infinity, a2 = -1, b2 = -1;
+                Object.keys(cells).forEach(k => {
+                    const [r, c] = k.split("_").map(Number);
+                    if (r < r1 || r > r2 || c < c1 || c > c2) return;
+                    if (r < a1) a1 = r; if (c < b1) b1 = c;
+                    if (r > a2) a2 = r; if (c > b2) b2 = c;
+                });
+                if (a2 < 0) return { isNullObject: true, load() { return this; } };
+                return Object.assign({ isNullObject: false }, makeRange(a1, b1, a2, b2, sheetName));
+            },
+            getUsedRange() {
+                const r = this.getUsedRangeOrNullObject();
+                if (r.isNullObject) throw new Error("host-bridge: el rango está vacío (getUsedRange).");
+                return r;
+            },
             getEntireColumn: notImplemented("range.getEntireColumn"),
             getEntireRow: notImplemented("range.getEntireRow"),
 
@@ -953,6 +982,7 @@
         ClearApplyTo: { all: "All", contents: "Contents", formats: "Formats" },
         CalculationMode: { automatic: "Automatic", automaticExceptTables: "AutomaticExceptTables", manual: "Manual" },
         CalculationType: { recalculate: "Recalculate", full: "Full", fullRebuild: "FullRebuild" },
+        SheetVisibility: { visible: "Visible", hidden: "Hidden", veryHidden: "VeryHidden" },   // editor de modelos (EDIT_REPORT oculta)
         ConditionalFormatType: { dataBar: "DataBar", iconSet: "IconSet" },
         IconSet: { threeTrafficLights1: "ThreeTrafficLights1", threeTrafficLights2: "ThreeTrafficLights2", threeSigns: "ThreeSigns" },
         ConditionalFormatIconRuleType: { number: "Number", percent: "Percent", percentile: "Percentile", formula: "Formula" },
@@ -1023,7 +1053,8 @@
             // esto, taskpane.js arranca casi al instante y decide "no hay
             // modelo/informe activo" antes de que el bootstrap termine,
             // perdiendo aparentemente el diseño e informe ya guardados.
-            const ready = window.__wteModelsReadyPromise || Promise.resolve();
+            // Un diálogo (wteDialogId en la URL) no registra modelos: no hay que esperar a nadie
+            const ready = window.__wteDialogId ? Promise.resolve() : (window.__wteModelsReadyPromise || Promise.resolve());
             return ready.then(() => {
                 callback && callback({ host: "Excel" });
                 return { host: "Excel" };

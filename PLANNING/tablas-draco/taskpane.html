@@ -5,14 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Tablas Draco · Diseño del informe</title>
     <!-- GENERADO por tools/sync-addin.py desde ADDIN/src/taskpane.html (solo #view-informes). No editar a mano. -->
-    <script src="js/host-bridge.js?v=20261022w"></script>
-    <script src="js/provider-bridge.js?v=20261022w"></script>
-    <script src="js/i18n.js?v=20261022w"></script>
-    <script src="js/i18n/en.js"></script>
-    <link rel="stylesheet" href="css/theme.css?v=20261022w">
-    <link rel="stylesheet" href="css/styles.css?v=20261022w">
-    <link rel="stylesheet" href="css/modal.css?v=20261022w">
-    <link rel="stylesheet" href="css/distributeValues.css?v=20261022w">
+    <script src="js/host-bridge.js?v=20261218m"></script>
+    <script src="js/provider-bridge.js?v=20261218m"></script>
+    <script src="js/i18n.js?v=20261218m"></script>
+    <script src="js/i18n/en.js?v=20261218m"></script>
+    <link rel="stylesheet" href="css/theme.css?v=20261218m">
+    <link rel="stylesheet" href="css/styles.css?v=20261218m">
+    <link rel="stylesheet" href="css/modal.css?v=20261218m">
+    <link rel="stylesheet" href="css/distributeValues.css?v=20261218m">
     <style>
         /* ===================================================
            Vistas de nivel superior fusionadas para Shared
@@ -28,6 +28,31 @@
             display: none;
             height: 100%;
         }
+        /* Modelo semántico de SAP (js/s4.js): solo lectura */
+        #view-modelo.sm-sap-ro #btnModelConnection { display: none !important; }
+        #view-modelo.sm-sap-ro #btnGenerateModel,
+        #view-modelo.sm-sap-ro #sapSearchBtn,
+        #view-modelo.sm-sap-ro #btnViewFactData,
+        #view-modelo.sm-sap-ro #btnNewCalcMeasure,
+        #view-modelo.sm-sap-ro #btnNewFilteredMeasure,
+        #view-modelo.sm-sap-ro #btnSaveLkmlModel,
+        #view-modelo.sm-sap-ro #dimTableSelector,
+        #view-modelo.sm-sap-ro #dimGroupHint,
+        #view-modelo.sm-sap-ro #btnAddCalcAttr,
+        #view-modelo.sm-sap-ro #btnAddHierarchy,
+        #view-modelo.sm-sap-ro #btnSaveDimModal,
+        #view-modelo.sm-sap-ro #btnSaveMeasureModal,
+        #view-modelo.sm-sap-ro .attr-fx-btn,
+        #view-modelo.sm-sap-ro .attr-remove-btn,
+        #view-modelo.sm-sap-ro .hierarchy-chip-actions { display: none !important; }
+        #view-modelo.sm-sap-ro #fieldsList input,
+        #view-modelo.sm-sap-ro #fieldsList select,
+        #view-modelo.sm-sap-ro #attributesList input,
+        #view-modelo.sm-sap-ro #modalDimAlias,
+        #view-modelo.sm-sap-ro #modalMeasureAlias,
+        #view-modelo.sm-sap-ro #modalMeasureAgg,
+        #view-modelo.sm-sap-ro #modalMeasureFormat { pointer-events: none; opacity: .75; }
+        #view-modelo.sm-sap-ro #factFullConcat { cursor: default !important; }
         .epm-page-view.epm-page-view--active {
             display: flex;
             flex-direction: column;
@@ -1076,6 +1101,279 @@
             user-select: none;
         }
 
+        .dim-source-switch {
+            display: flex;
+            gap: 14px;
+            margin: 2px 0 8px;
+            font-size: 12px;
+        }
+
+        .dim-source-switch label {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+            cursor: pointer;
+        }
+
+        .dim-fact-add {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+            margin-bottom: 6px;
+        }
+
+        .dim-fact-add select {
+            flex: 1 1 140px;
+            min-width: 0;
+            font-size: 12px;
+        }
+
+        .fields-card-actions {
+            display: flex;
+            gap: 4px;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+
+        .measure-conds {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            margin-bottom: 4px;
+        }
+
+        .measure-cond-row {
+            display: flex;
+            gap: 4px;
+            align-items: center;
+        }
+
+        .measure-cond-row select,
+        .measure-cond-row input {
+            min-width: 0;
+            font-size: 12px;
+            padding: 4px;
+        }
+
+        .measure-cond-row .mc-col { flex: 1 1 35%; }
+        .measure-cond-row .mc-op { flex: 0 0 74px; }
+        .measure-cond-row .mc-vals { flex: 1 1 45%; }
+
+        #modalMeasureFormula {
+            width: 100%;
+            box-sizing: border-box;
+            font-family: Consolas, "Courier New", monospace;
+            font-size: 12px;
+            padding: 6px;
+        }
+
+        .measure-ref-chips {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            margin: 4px 0;
+        }
+
+        .measure-ref-chips button {
+            border: 1px solid #cbd5e1;
+            background: #f8fafc;
+            border-radius: 10px;
+            padding: 1px 8px;
+            font-size: 11px;
+            cursor: pointer;
+        }
+
+        .attr-fx-btn {
+            font-weight: 700;
+            font-size: 11px;
+            white-space: nowrap;
+        }
+
+        .attr-fx-btn.has-calcs {
+            color: #0075ff;
+        }
+
+        .calc-attr-badge {
+            color: #0075ff;
+            font-weight: 700;
+            margin-right: 4px;
+        }
+
+        .field-row.calc-attr-row .field-name {
+            cursor: pointer;
+            color: #0075ff;
+        }
+
+        .sm-dialog textarea {
+            width: 100%;
+            box-sizing: border-box;
+            font-family: Consolas, "Courier New", monospace;
+            font-size: 12px;
+            padding: 6px;
+        }
+
+        .sm-dialog .display-hint {
+            max-height: 120px;
+            overflow: auto;
+        }
+
+        .measure-formula-msg {
+            font-size: 11px;
+            min-height: 14px;
+            margin-top: 4px;
+        }
+
+        .measure-formula-msg.err { color: #dc2626; }
+        .measure-formula-msg.ok { color: #0e9c71; }
+
+        .field-row.field-virtual .field-name {
+            color: #0075ff;
+        }
+
+        .field-row.field-selected {
+            background: #e0ecff;
+        }
+
+        .field-row.field-group-row .field-name {
+            color: #0e9c71;
+            font-weight: 600;
+        }
+
+        .sm-ctx-menu {
+            position: fixed;
+            z-index: 6000;
+            min-width: 190px;
+            background: #fff;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            box-shadow: 0 6px 18px rgba(15, 23, 42, .18);
+            padding: 4px 0;
+            font-size: 12px;
+        }
+
+        .sm-ctx-menu button {
+            display: block;
+            width: 100%;
+            text-align: left;
+            border: 0;
+            background: none;
+            padding: 6px 12px;
+            cursor: pointer;
+            color: #1e293b;
+        }
+
+        .sm-ctx-menu button:hover {
+            background: #eef2ff;
+        }
+
+        .sm-ctx-menu .sm-ctx-sep {
+            height: 1px;
+            background: #e2e8f0;
+            margin: 4px 0;
+        }
+
+        .sm-dialog-backdrop {
+            position: fixed;
+            inset: 0;
+            z-index: 6100;
+            background: rgba(15, 23, 42, .35);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 16px;
+        }
+
+        .sm-dialog {
+            background: #fff;
+            border-radius: 8px;
+            width: 100%;
+            max-width: 340px;
+            padding: 16px;
+            box-shadow: 0 10px 30px rgba(15, 23, 42, .25);
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            font-size: 13px;
+        }
+
+        .sm-dialog h3 {
+            margin: 0;
+            font-size: 15px;
+        }
+
+        .sm-dialog input {
+            padding: 6px 8px;
+            font-size: 13px;
+        }
+
+        .sm-dialog-err {
+            color: #dc2626;
+            font-size: 11px;
+            min-height: 14px;
+        }
+
+        .sm-dialog-actions {
+            display: flex;
+            justify-content: flex-end;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .field-row.field-grouped {
+            padding-left: 22px;
+            height: 28px;
+            background: #f8fafc;
+            opacity: .85;
+        }
+
+        .field-row.field-grouped .field-name::before {
+            content: "\21B3  ";
+        }
+
+        .field-row.drop-target {
+            outline: 2px dashed #0e9c71;
+            outline-offset: -2px;
+            background: #ecfdf5;
+        }
+
+        .field-group-badge {
+            flex: 0 0 auto;
+            font-size: 10px;
+            color: #0e9c71;
+            border: 1px solid #a7f3d0;
+            border-radius: 8px;
+            padding: 0 6px;
+            white-space: nowrap;
+        }
+
+        .attr-remove-btn {
+            border: none;
+            background: transparent;
+            color: #94a3b8;
+            cursor: pointer;
+            font-size: 12px;
+            padding: 0 4px;
+        }
+
+        .attr-remove-btn:hover {
+            color: #dc2626;
+        }
+
+        .display-hint {
+            margin-top: 3px;
+            font-size: 10px;
+            color: #64748b;
+            line-height: 1.35;
+        }
+
+        .hierarchy-level-text-select {
+            flex: 0 0 auto;
+            width: 110px;
+            padding: 2px 4px;
+            font-size: 10px;
+        }
+
         .hierarchy-attr-chip {
             background: #ffffff;
             border: 1px solid #cbd5e1;
@@ -1201,6 +1499,74 @@
             word-break: break-word;
         }
 
+        .report-toolbar {
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            gap: 6px;
+            padding: 10px 12px 2px 12px;
+            flex-wrap: nowrap;
+        }
+
+        .report-toolbar .report-selector {
+            flex: 1 1 auto;
+            min-width: 0;
+            max-width: none;
+            height: 30px;
+            padding: 0 6px;
+            font-weight: 600;
+            font-size: var(--fs-md, 14px);
+            border: 1px solid transparent;
+            border-radius: 6px;
+            background: transparent;
+            text-overflow: ellipsis;
+        }
+
+        .report-toolbar .report-selector:hover,
+        .report-toolbar .report-selector:focus {
+            border-color: #cbd5e1;
+            background: #fff;
+        }
+
+        .report-toolbar .report-add-btn {
+            flex: 0 0 auto;
+            height: 28px;
+            padding: 0 12px;
+            border: none;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            line-height: 28px;
+            white-space: nowrap;
+            box-shadow: none;
+            outline: none;
+        }
+
+        .report-toolbar .report-add-btn:focus-visible {
+            outline: 2px solid #93c5fd;
+            outline-offset: 1px;
+        }
+
+        .report-toolbar-icons {
+            flex: 0 0 auto;
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            padding-left: 4px;
+            margin-left: 2px;
+            border-left: 1px solid #e2e8f0;
+        }
+
+        .report-auto-status {
+            min-height: 14px;
+            padding: 0 14px 4px 14px;
+            font-size: var(--fs-sm, 11px);
+            color: #7045A9;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
         .app-toast.visible {
             opacity: 1;
             transform: translateY(0);
@@ -1230,19 +1596,30 @@
 <div id="view-informes" class="epm-page-view epm-page-view--active">
     <div class="taskpane-container">
 
-        <!-- Barra de herramientas de la vista -->
-        <div class="view-toolbar">
-            <select id="reportSelector" title="Informe" style="font-weight:600; font-size: var(--fs-md, 14px); border:1px solid transparent; background:transparent; max-width: 160px;">
+        <!-- Barra de herramientas de la vista: informe, «+ Informe» y 3 iconos.
+             «Actualizar todos» está en la cinta; «Distribuir valores» y
+             «Guardar en bucket» también (cinta y clic derecho). -->
+        <div class="view-toolbar report-toolbar">
+            <select id="reportSelector" class="report-selector" title="Informe">
                 <option value="">— Sin informes —</option>
             </select>
-            <div style="display:flex; align-items:center; gap:6px;">
-                <span id="autoStatus" style="font-size: var(--fs-sm, 11px); color:#7045A9; min-width: 90px;"></span>
-                <button id="btnAddReport" class="btn-primary" style="padding:6px 14px; font-size: var(--fs-sm);">Añadir informe</button>
-                <button id="btnRefreshAll" class="icon-button" title="Refrescar todos los informes">
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-                        <path d="M8 2.5a5.5 5.5 0 100 11 5.5 5.5 0 004.86-2.93.75.75 0 10-1.32-.71A4 4 0 118 4v1.75L10.5 3.5 8 1.25V2.5z"/>
-                    </svg>
-                </button>
+            <button id="btnAddReport" class="btn-primary report-add-btn" title="Añadir informe">+ Informe</button>
+            <div class="report-toolbar-icons">
+                <div class="undo-wrap">
+                    <button id="btnUndo" class="icon-button" title="Deshacer (no hay acciones)" disabled aria-haspopup="true">
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                            <path d="M5.8 3.2a.75.75 0 010 1.06L4.56 5.5H9.5a4.5 4.5 0 010 9H7a.75.75 0 010-1.5h2.5a3 3 0 000-6H4.56l1.24 1.24a.75.75 0 11-1.06 1.06L2.22 6.78a.75.75 0 010-1.06L4.74 3.2a.75.75 0 011.06 0z"/>
+                        </svg>
+                        <svg width="8" height="8" viewBox="0 0 8 8" fill="currentColor" style="margin-left:1px"><path d="M1 2.5h6L4 6z"/></svg>
+                    </button>
+                    <button id="btnRedo" class="icon-button" title="Rehacer" disabled hidden aria-haspopup="true">
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="transform:scaleX(-1)">
+                            <path d="M5.8 3.2a.75.75 0 010 1.06L4.56 5.5H9.5a4.5 4.5 0 010 9H7a.75.75 0 010-1.5h2.5a3 3 0 000-6H4.56l1.24 1.24a.75.75 0 11-1.06 1.06L2.22 6.78a.75.75 0 010-1.06L4.74 3.2a.75.75 0 011.06 0z"/>
+                        </svg>
+                        <svg width="8" height="8" viewBox="0 0 8 8" fill="currentColor" style="margin-left:1px"><path d="M1 2.5h6L4 6z"/></svg>
+                    </button>
+                    <div id="undoMenu" class="undo-menu" hidden></div>
+                </div>
                 <button id="btnPauseRefresh" class="icon-button" title="Pausar actualización de datos" aria-pressed="false">
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
                         <rect x="4" y="3" width="3" height="10" rx="1"/>
@@ -1254,24 +1631,14 @@
                         <path d="M8 4.75a.75.75 0 01.75.75v3.19l2.22 1.28a.75.75 0 01-.75 1.3l-2.6-1.5a.75.75 0 01-.37-.65V5.5A.75.75 0 018 4.75zM8 1a7 7 0 100 14A7 7 0 008 1z"/>
                     </svg>
                 </button>
-                <button id="btnFieldOptions" class="icon-button" title="Opciones de campo">
+                <button id="btnFieldOptions" class="icon-button" title="Propiedades del campo">
                     <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
                         <path d="M6 2h4v2H6V2zM2 6h4v2H2V6zm6 0h6v2H8V6zM2 10h8v2H2v-2zm10 0h2v2h-2v-2z"/>
                     </svg>
                 </button>
-                <button id="btnDistribuirValores" class="icon-button" title="Distribuir valores">
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-                        <path d="M8 1a1 1 0 011 1v2.09a1 1 0 01-2 0V2a1 1 0 011-1zM3 9a1 1 0 011 1v4a1 1 0 01-2 0v-4a1 1 0 011-1zm5-1.5a1 1 0 011 1V14a1 1 0 01-2 0V8.5a1 1 0 011-1zm5 3a1 1 0 011 1v2.5a1 1 0 01-2 0V11.5a1 1 0 011-1zM4.22 5.64a1 1 0 010 1.42L2.9 8.38a1 1 0 11-1.42-1.42L2.8 5.64a1 1 0 011.42 0zm7.56 0a1 1 0 011.42 0l1.32 1.32a1 1 0 11-1.42 1.42l-1.32-1.32a1 1 0 010-1.42z"/>
-                    </svg>
-                </button>
-                <button id="btnSaveToBucket" class="icon-button" title="Guardar Excel en bucket de Cloud Storage">
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-                        <path d="M4.5 12.5a3 3 0 01-.4-5.98 4 4 0 017.79-1.29A3.5 3.5 0 0111.5 12H10a.5.5 0 010-1h1.5a2.5 2.5 0 00.3-4.98.5.5 0 01-.42-.44 3 3 0 00-5.9.94.5.5 0 01-.45.49A2 2 0 004.5 11.5H6a.5.5 0 010 1H4.5z"/>
-                        <path d="M8 6.5a.5.5 0 01.5.5v3.79l1.15-1.15a.5.5 0 11.7.71l-2 2a.5.5 0 01-.7 0l-2-2a.5.5 0 11.7-.71L7.5 10.8V7a.5.5 0 01.5-.5z"/>
-                    </svg>
-                </button>
             </div>
         </div>
+        <div id="autoStatus" class="report-auto-status" aria-live="polite"></div>
 
         <!-- Layout Principal -->
         <div class="taskpane-body">
@@ -1308,32 +1675,6 @@
                     <div class="dropzone-content"></div>
                 </div>
 
-                <!-- Zona Filas -->
-                <div class="zone-card" data-zone="rows">
-                    <div class="zone-header">
-                        <div class="zone-title-group">
-                            <svg class="zone-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
-                                <path d="M2 3h12a1 1 0 011 1v2a1 1 0 01-1 1H2a1 1 0 01-1-1V4a1 1 0 011-1zm0 6h12a1 1 0 011 1v2a1 1 0 01-1 1H2a1 1 0 01-1-1v-2a1 1 0 011-1z"/>
-                            </svg>
-                            <span>Filas</span>
-                        </div>
-                        <label class="asymmetric-checkbox" title="Estático / Dinámico">
-                            <input type="checkbox" id="chkAsymmetricRows">
-                            <span id="lblStaticRows">Dinámico</span>
-                        </label>
-                    </div>
-                    <div class="range-control">
-                        <span class="range-address" id="lblRRango">(sin definir)</span>
-                        <div class="range-arrows">
-                            <button type="button" id="btnRRUp" class="icon-button" title="Mover arriba">⬆</button>
-                            <button type="button" id="btnRRDown" class="icon-button" title="Mover abajo">⬇</button>
-                            <button type="button" id="btnRRLeft" class="icon-button" title="Mover izquierda">⬅</button>
-                            <button type="button" id="btnRRRight" class="icon-button" title="Mover derecha">➡</button>
-                        </div>
-                    </div>
-                    <div class="dropzone-content"></div>
-                </div>
-
                 <!-- Zona Columnas -->
                 <div class="zone-card" data-zone="columns">
                     <div class="zone-header">
@@ -1355,6 +1696,32 @@
                             <button type="button" id="btnRCDown" class="icon-button" title="Mover abajo">⬇</button>
                             <button type="button" id="btnRCLeft" class="icon-button" title="Mover izquierda">⬅</button>
                             <button type="button" id="btnRCRight" class="icon-button" title="Mover derecha">➡</button>
+                        </div>
+                    </div>
+                    <div class="dropzone-content"></div>
+                </div>
+
+                <!-- Zona Filas -->
+                <div class="zone-card" data-zone="rows">
+                    <div class="zone-header">
+                        <div class="zone-title-group">
+                            <svg class="zone-icon" width="14" height="14" viewBox="0 0 16 16" fill="currentColor">
+                                <path d="M2 3h12a1 1 0 011 1v2a1 1 0 01-1 1H2a1 1 0 01-1-1V4a1 1 0 011-1zm0 6h12a1 1 0 011 1v2a1 1 0 01-1 1H2a1 1 0 01-1-1v-2a1 1 0 011-1z"/>
+                            </svg>
+                            <span>Filas</span>
+                        </div>
+                        <label class="asymmetric-checkbox" title="Estático / Dinámico">
+                            <input type="checkbox" id="chkAsymmetricRows">
+                            <span id="lblStaticRows">Dinámico</span>
+                        </label>
+                    </div>
+                    <div class="range-control">
+                        <span class="range-address" id="lblRRango">(sin definir)</span>
+                        <div class="range-arrows">
+                            <button type="button" id="btnRRUp" class="icon-button" title="Mover arriba">⬆</button>
+                            <button type="button" id="btnRRDown" class="icon-button" title="Mover abajo">⬇</button>
+                            <button type="button" id="btnRRLeft" class="icon-button" title="Mover izquierda">⬅</button>
+                            <button type="button" id="btnRRRight" class="icon-button" title="Mover derecha">➡</button>
                         </div>
                     </div>
                     <div class="dropzone-content"></div>
@@ -1627,18 +1994,18 @@
     
     </div>
 
-    <script src="js/semanticModelStore.js?v=20261022w"></script>
-    <script src="js/reportStore.js?v=20261022w"></script>
-    <script src="js/filterRangeStore.js?v=20261022w"></script>
-    <script src="js/excelService.js?v=20261022w"></script>
-    <script src="js/filterModal.js?v=20261022w"></script>
-    <script src="js/distributeValues.js?v=20261022w"></script>
-    <script src="js/variablesStore.js?v=20261022w"></script>
-    <script src="js/calcFormula.js?v=20261022w"></script>
-    <script src="js/commands.js?v=20261022w"></script>
-    <script src="js/engine-api.js?v=20261022w"></script>
-    <script src="js/taskpane.js?v=20261022w"></script>
-    <script src="js/calcEditor.js?v=20261022w"></script>
-    <script src="js/model-bootstrap.js?v=20261022w"></script>
+    <script src="js/semanticModelStore.js?v=20261218m"></script>
+    <script src="js/reportStore.js?v=20261218m"></script>
+    <script src="js/filterRangeStore.js?v=20261218m"></script>
+    <script src="js/excelService.js?v=20261218m"></script>
+    <script src="js/filterModal.js?v=20261218m"></script>
+    <script src="js/distributeValues.js?v=20261218m"></script>
+    <script src="js/variablesStore.js?v=20261218m"></script>
+    <script src="js/calcFormula.js?v=20261218m"></script>
+    <script src="js/commands.js?v=20261218m"></script>
+    <script src="js/engine-api.js?v=20261218m"></script>
+    <script src="js/taskpane.js?v=20261218m"></script>
+    <script src="js/calcEditor.js?v=20261218m"></script>
+    <script src="js/model-bootstrap.js?v=20261218m"></script>
 </body>
 </html>
