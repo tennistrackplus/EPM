@@ -25,7 +25,7 @@ TPL = os.path.join(ROOT, "tools", "templates")
 CHECK = "--check" in sys.argv
 # Se añade a todos los <script src> y <link href> de las páginas generadas: sin ello el navegador puede seguir usando
 # una copia antigua (p. ej. de model-bootstrap.js) tras actualizar. Súbelo cuando cambies tablas-draco/.
-BUNDLE_VERSION = "20261218m"
+BUNDLE_VERSION = "20261218n"
 
 # JS del addin que se copian tal cual (más los parches de abajo)
 JS_COPY = ["i18n.js", "semanticModelStore.js", "reportStore.js", "filterRangeStore.js", "excelService.js",
@@ -35,13 +35,15 @@ CSS_COPY = ["theme.css", "styles.css", "modal.css", "distributeValues.css", "lkm
 # Páginas de diálogo (Office.context.ui.displayDialogAsync) que se abren desde el diseñador
 DIALOGS = ["filterDialog.html", "memberPicker.html", "addFilterRange.html", "calcDialog.html", "variablesDialog.html"]
 # Plantillas propias -> js/
-TEMPLATES = ["host-bridge.js", "provider-bridge.js", "model-bootstrap.js", "engine-api.js", "model-editor.js"]
+TEMPLATES = ["host-bridge.js", "provider-bridge.js", "model-bootstrap.js", "engine-api.js", "model-editor.js",
+             "git-bridge.js", "link-check.js"]
 
 # Editor de modelos semánticos (modelo.html: la vista #view-modelo del addin) para los modelos de un informe
 # del generador de informes. Mismos botones y diálogos que en Excel (abrir/guardar LookML, YAML, Git...).
 MODEL_JS = ["config.js", "connections.js", "gitSession.js", "gitRepo.js", "lkmlImport.js", "lkmlExport.js",
             "metricViewImport.js", "modelLink.js", "lkmlOpenBridge.js", "lkmlSaveBridge.js", "semantic_model.js",
-            "openSemanticModelDialog.js", "saveSemanticModelDialog.js", "dataPreview.js", "hierarchyPreview.js"]
+            "openSemanticModelDialog.js", "saveSemanticModelDialog.js", "dataPreview.js", "hierarchyPreview.js",
+            "modelConnectionPanel.js"]
 MODEL_VENDOR = ["js-yaml.min.js"]
 # Diálogos del editor de modelos. En los de vista previa, la conexión es la de Planning (provider-bridge).
 MODEL_DIALOGS = ["openSemanticModel.html", "saveSemanticModel.html", "dataPreview.html", "hierarchyPreview.html"]
@@ -203,7 +205,7 @@ def main():
             mview = html[a2:end2].replace('<div id="view-modelo" class="epm-page-view">', '<div id="view-modelo" class="epm-page-view epm-page-view--active">', 1)
             mscripts = "\n".join(f'    <script src="js/{n}"></script>' for n in
                                  ["config.js", "connections.js", "gitSession.js", "semanticModelStore.js", "lkmlSaveBridge.js",
-                                  "vendor/js-yaml.min.js", "gitRepo.js", "lkmlImport.js", "lkmlExport.js", "metricViewImport.js",
+                                  "vendor/js-yaml.min.js", "gitRepo.js", "git-bridge.js", "lkmlImport.js", "lkmlExport.js", "metricViewImport.js",
                                   "lkmlOpenBridge.js", "modelLink.js", "model-editor.js", "semantic_model.js"])
             files["modelo.html"] = f'''<!DOCTYPE html>
 <html lang="es">
@@ -251,7 +253,24 @@ def main():
         # versiones propias del addin fuera: la de este paquete se pone abajo
         d = re.sub(r'(<script src="js/[A-Za-z0-9_./-]+\.js)\?v=[^"]*"', r'\1"', d)
         d = re.sub(r'(<link rel="stylesheet" href="css/[A-Za-z0-9_.-]+\.css)\?v=[^"]*"', r'\1"', d)
+        # repositorio Git: el de la conexión de Planning y su token (git-bridge)
+        gtag = '<script src="js/gitRepo.js"></script>'
+        if d.count(gtag) == 1:
+            d = d.replace(gtag, gtag + '\n    <script src="js/git-bridge.js"></script>', 1)
+        elif name not in BRIDGED_DIALOGS:
+            problems.append(f"{name}: no se encuentra gitRepo.js (1 vez) para añadir git-bridge.js.")
         files[name] = d
+    # ---- link-check.html: comprobación de modelos vinculados (página oculta, sin vista)
+    lscripts = "\n".join(f'<script src="js/{n}"></script>' for n in
+                         ["config.js", "connections.js", "gitSession.js", "vendor/js-yaml.min.js", "gitRepo.js", "git-bridge.js",
+                          "lkmlImport.js", "metricViewImport.js", "modelConnectionPanel.js", "modelLink.js", "link-check.js"])
+    files["link-check.html"] = f'''<!DOCTYPE html>
+<html lang="es"><head><meta charset="UTF-8"><title>Tablas Draco · modelos vinculados</title>
+<!-- GENERADO por tools/sync-addin.py. Relee el origen de los modelos vinculados de un informe (js/link-check.js). --></head>
+<body>
+{lscripts}
+</body></html>
+'''
     # ---- versión en las referencias locales de las páginas (caché)
     def versioned(h):
         h = re.sub(r'(<script src="js/[A-Za-z0-9_./-]+\.js)(")', r'\1?v=%s\2' % BUNDLE_VERSION, h)

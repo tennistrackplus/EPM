@@ -138,7 +138,7 @@ const GeneradorApp = {
         if (this.pendingInformeId) { qs.set("informe_id", this.pendingInformeId); this.pendingInformeId = null; }
         document.getElementById("toolEmpty").hidden = true;
         frame.hidden = false;
-        qs.set("v", "20261218m");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
+        qs.set("v", "20261218n");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
         frame.src = "informes-herramienta.html?" + qs.toString();
     },
 
@@ -198,7 +198,10 @@ const GeneradorApp = {
             case "list":
                 return Informes.list(pid);
             case "get": {
+                // modelos vinculados del informe: se releen de su origen (una vez por sesión) mientras se lee el informe
+                const linked = InformesModelos.refreshLinked(pid, [p.id]);
                 const r = await Informes.get(p.id, pid);
+                await linked;
                 return { id: r.id, nombre: r.nombre, descripcion: r.descripcion, spec: r.spec };
             }
             case "save": {
