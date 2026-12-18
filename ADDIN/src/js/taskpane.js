@@ -3704,6 +3704,30 @@ const TaskPaneApp = {
 
         expandSelect.addEventListener("change", persist);
         levelsBox.querySelectorAll("input[type=checkbox]").forEach(cb => cb.addEventListener("change", persist));
+
+        // «Solo hojas»: sin nodos padre ni sus subtotales (el SQL solo calcula el nivel
+        // más bajo de cada rama, ver dracoLeavesOnlyDims en commands.js)
+        if (zoneId === "rows" || zoneId === "columns") {
+            const leavesRow = document.createElement("label");
+            leavesRow.className = "field-options-checkbox-row";
+            leavesRow.style.marginTop = "6px";
+            leavesRow.title = "Solo los miembros finales de cada rama, sin los nodos padre ni sus totales";
+            const leavesCb = document.createElement("input");
+            leavesCb.type = "checkbox";
+            leavesCb.id = "optLeavesOnly";
+            leavesCb.checked = !!options.leavesOnly;
+            const leavesText = document.createElement("span");
+            leavesText.textContent = "Solo hojas (sin nodos padre)";
+            leavesRow.appendChild(leavesCb);
+            leavesRow.appendChild(leavesText);
+            container.appendChild(leavesRow);
+            leavesCb.addEventListener("change", () => {
+                const current = this.getFieldOptions(zoneId, entry);
+                current.leavesOnly = leavesCb.checked;
+                this.setFieldOptions(zoneId, entry, current);
+                this.scheduleAutoUpdate();
+            });
+        }
     },
 
     async buildMeasureOptionsForm(zoneId, entry, options) {
