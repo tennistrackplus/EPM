@@ -2316,6 +2316,13 @@ function buildSelectBase(relGrid, rowsDefs, colDefs, measureField, scale, excCol
 // diseño en EDIT_REPORT. Si no se pasa, se mantiene el comportamiento de
 // siempre (usado tal cual por el modo Dinámico).
 function buildFrom(measuresGrid, measureNameOverride, relGrid) {
+    const plain = buildFromPlain(measuresGrid, measureNameOverride, relGrid);
+    // «Mostrar todos los miembros»: hechos + filas vacías (ver dracoAllMembersFrom)
+    if (DracoAllMembersCtx && relGrid) return dracoAllMembersFrom(plain, relGrid, DracoAllMembersCtx.atributesGrid);
+    return plain;
+}
+
+function buildFromPlain(measuresGrid, measureNameOverride, relGrid) {
     const firstMeasure = ReportState.Measures && ReportState.Measures[0];
     const measureName = measureNameOverride || (firstMeasure && firstMeasure.Name);
 
@@ -5119,6 +5126,15 @@ function buildFilterConditions(atributesGrid, relGrid, skipDims) {
 }
 
 function buildWhere(atributesGrid, relGrid) {
+    if (DracoAllMembersCtx) {
+        // «Mostrar todos los miembros»: los filtros de las dimensiones marcadas, como siempre; los
+        // demás (escenario, dimensiones no marcadas...) no descartan las filas vacías (DRC_EMPTY = 1)
+        const ctx = DracoAllMembersCtx;
+        const marked = buildFilterConditions(atributesGrid, relGrid, ctx.filterSkipOthers);
+        const others = buildFilterConditions(atributesGrid, relGrid, ctx.marked);
+        const conds = marked.concat(others.length ? ["(f.DRC_EMPTY = 1 OR (" + others.join(CRLF + "    AND ") + "))"] : []);
+        return conds.length ? "WHERE" + CRLF + conds.join(CRLF + "AND ") : "";
+    }
     const condiciones = buildFilterConditions(atributesGrid, relGrid);
     if (condiciones.length === 0) return "";
     return "WHERE" + CRLF + condiciones.join(CRLF + "AND ");
@@ -5892,7 +5908,145 @@ function dracoDedupAxisNames() {
     });
 }
 
+/* ---------------------------------------------------------------------
+ * «MOSTRAR TODOS LOS MIEMBROS» (plantillas de planificación)
+ * Opción de cada campo de Filas/Columnas (fieldOptions[...].allMembers).
+ * Las dimensiones marcadas salen con TODOS sus miembros (los de su tabla
+ * que cumplen sus filtros) aunque no tengan datos; las no marcadas, solo
+ * con las combinaciones que tienen datos. Se consigue cambiando solo la
+ * tabla de partida del informe: «f» pasa a ser los hechos MÁS una fila
+ * vacía (DRC_EMPTY = 1, medidas NULL) por cada combinación
+ *   (miembros de las marcadas) × (combinaciones con datos de las no marcadas)
+ * con sus claves rellenas. Los JOIN, GROUPING SETS, subtotales,
+ * jerarquías y el pintado no cambian. Los filtros de las dimensiones no
+ * marcadas (escenario, etc.) no descartan esas filas vacías.
+ * Sin ninguna dimensión marcada el SQL es exactamente el de siempre.
+ * De momento: BigQuery y Excel / SharePoint (DuckDB), por «e.* REPLACE».
+ * ------------------------------------------------------------------- */
+let DracoAllMembersCtx = null; // { marked:Set(DIM), filterSkipOthers:Set } mientras se genera el SQL
+
+/** Dimensiones de Filas/Columnas marcadas con «Mostrar todos los miembros» en el informe actual */
+function dracoAllMembersDims() {
+    const out = new Set();
+    const rs = window.ReportStore;
+    if (!rs || !rs.getReport || ReportState.ReportId === null || ReportState.ReportId === undefined) return out;
+    const rep = rs.getReport(ReportState.ReportId);
+    const fo = (rep && rep.design && rep.design.fieldOptions) || {};
+    const used = new Set([...(ReportState.Rows || []), ...(ReportState.Columns || [])].map(f => String(f.Dimension).toUpperCase()));
+    Object.keys(fo).forEach(k => {
+        if (!fo[k] || !fo[k].allMembers) return;
+        const p = k.split("|");
+        if (p[0] !== "rows" && p[0] !== "columns") return;
+        const D = String(p[1] || "").toUpperCase();
+        if (used.has(D)) out.add(D);
+    });
+    return out;
+}
+
+/** Relación de una dimensión: { n, factField, dimTable, dimKey } o null si no tiene tabla propia */
+function dracoRelInfo(relGrid, dimension) {
+    const lastRow = lastRowInColumnValues(relGrid, 1);
+    for (let R = 2; R <= lastRow; R++) {
+        if (String(cellValue(relGrid, R, 2)).trim().toUpperCase() !== String(dimension).trim().toUpperCase()) continue;
+        return {
+            n: cellValue(relGrid, R, 1),
+            factField: String(cellValue(relGrid, R, 6)).trim(),
+            dimTable: Provider.qualify(cellValue(relGrid, R, 7), cellValue(relGrid, R, 8), cellValue(relGrid, R, 9)),
+            dimKey: String(cellValue(relGrid, R, 10)).trim()
+        };
+    }
+    return null;
+}
+
+/**
+ * FROM del informe con las filas vacías de «Mostrar todos los miembros».
+ * plainFrom: "FROM <tabla de hechos> f" (buildFrom de siempre).
+ */
+function dracoAllMembersFrom(plainFrom, relGrid, atributesGrid) {
+    const ctx = DracoAllMembersCtx;
+    const factTable = String(plainFrom).replace(/^FROM\s+/, "").replace(/\s+f\s*$/, "");
+    const axisDims = [];
+    [...(ReportState.Columns || []), ...(ReportState.Rows || [])].forEach(f => {
+        const D = String(f.Dimension).toUpperCase();
+        if (!axisDims.some(x => x.D === D)) axisDims.push({ D, name: f.Dimension });
+    });
+
+    const replaces = [];     // "<expr> AS <columna de hechos>"
+    const crossFroms = [];   // tablas de las dimensiones marcadas (alias dN)
+    const uCols = [];        // columnas de hechos de las combinaciones con datos
+    axisDims.forEach(({ D, name }) => {
+        const rel = dracoRelInfo(relGrid, name);
+        if (ctx.marked.has(D)) {
+            if (!rel) throw new Error("«Mostrar todos los miembros»: la dimensión «" + name + "» no tiene tabla propia de la que sacar sus miembros.");
+            crossFroms.push(rel.dimTable + " d" + rel.n);
+            replaces.push("d" + rel.n + "." + rel.dimKey + " AS " + rel.factField);
+        } else if (rel) {
+            uCols.push(rel.factField);
+        } else {
+            // Dimensión sin tabla propia (atributos en la tabla de hechos): sus columnas
+            [...(ReportState.Columns || []), ...(ReportState.Rows || [])]
+                .filter(f => String(f.Dimension).toUpperCase() === D)
+                .forEach(f => {
+                    const col = f.SqlAttr || f.AttributeName;
+                    if (dracoIsCalcAttr(f.Dimension, col)) throw new Error("«Mostrar todos los miembros»: el atributo calculado «" + col + "» de la tabla de hechos no está admitido.");
+                    if (!uCols.includes(col)) uCols.push(col);
+                });
+        }
+    });
+    uCols.forEach(c => replaces.push("u." + c + " AS " + c));
+
+    // Combinaciones con datos de las dimensiones no marcadas: la consulta normal (todos los filtros)
+    let uFrom = "";
+    if (uCols.length) {
+        const saved = DracoAllMembersCtx;
+        DracoAllMembersCtx = null;
+        try {
+            uFrom = CRLF + "CROSS JOIN (" + CRLF
+                + "    SELECT DISTINCT " + uCols.map(c => "f." + c + " AS " + c).join(", ") + CRLF
+                + "    " + plainFrom + CRLF
+                + buildJoins(relGrid) + CRLF
+                + buildWhere(atributesGrid, relGrid) + CRLF
+                + ") u";
+        } finally {
+            DracoAllMembersCtx = saved;
+        }
+    }
+    // Filtros de las dimensiones marcadas: dentro, para no cruzar sus tablas enteras
+    const markedConds = buildFilterConditions(atributesGrid, relGrid, ctx.filterSkipOthers);
+
+    return "FROM (" + CRLF
+        + "    SELECT e.*, 0 AS DRC_EMPTY FROM " + factTable + " e" + CRLF
+        + "    UNION ALL" + CRLF
+        + "    SELECT e.* REPLACE (" + replaces.join(", ") + "), 1 AS DRC_EMPTY" + CRLF
+        + "    FROM " + crossFroms.join(CRLF + "    CROSS JOIN ")
+        + uFrom + CRLF
+        + "    LEFT JOIN " + factTable + " e ON 1 = 0"
+        + (markedConds.length ? CRLF + "    WHERE " + markedConds.join(CRLF + "    AND ") : "") + CRLF
+        + ") f";
+}
+
+/** Activa «Mostrar todos los miembros» para el SQL que se va a generar (null si no hay nada marcado) */
+function dracoBeginAllMembers() {
+    const marked = dracoAllMembersDims();
+    if (!marked.size) return null;
+    if (!(Provider.key() === "bigquery" || (Provider.isSharePoint && Provider.isSharePoint()))) {
+        throw new Error("«Mostrar todos los miembros» de momento solo está disponible con BigQuery y Excel / SharePoint.");
+    }
+    const filterDims = new Set((ReportState.Filters || []).map(f => String(f.Dimension).toUpperCase()));
+    const filterSkipOthers = new Set([...filterDims].filter(D => !marked.has(D)));
+    return { marked, filterSkipOthers };
+}
+
 function buildSQL(relGrid, measuresGrid, atributesGrid, subtotalsOnTop) {
+    // «Mostrar todos los miembros» solo vale mientras se genera ESTE SQL (aunque falle a medias)
+    try {
+        return buildSQLDynamic(relGrid, measuresGrid, atributesGrid, subtotalsOnTop);
+    } finally {
+        DracoAllMembersCtx = null;
+    }
+}
+
+function buildSQLDynamic(relGrid, measuresGrid, atributesGrid, subtotalsOnTop) {
     // Modelo semántico de SAP: MDX en lugar de SQL (js/sapReport.js)
     if (window.DracoSapReport && window.DracoSapReport.isActive()) return window.DracoSapReport.buildQuery();
     dracoIndexCalcAttrs(atributesGrid); // atributos calculados del modelo
@@ -5905,8 +6059,12 @@ function buildSQL(relGrid, measuresGrid, atributesGrid, subtotalsOnTop) {
 
     if ((ReportState.Measures || []).some(m => m.Exc)) {
         // Alguna medida con agregación de excepción: REPORT_DATA se compone (ver buildDracoExcReportData)
+        if (dracoAllMembersDims().size) throw new Error("«Mostrar todos los miembros» no está disponible con medidas de agregación de excepción.");
         sql += buildDracoExcReportData(relGrid, measuresGrid, atributesGrid, withSubtotals);
     } else {
+    // «Mostrar todos los miembros»: activo hasta terminar el SQL (también en los cálculos entre miembros)
+    DracoAllMembersCtx = dracoBeginAllMembers();
+    if (DracoAllMembersCtx) DracoAllMembersCtx.atributesGrid = atributesGrid;
     sql += "WITH REPORT_DATA AS (" + CRLF + CRLF;
     sql += (withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid)) + CRLF + CRLF;
     sql += buildFrom(measuresGrid, null, relGrid) + CRLF + CRLF;

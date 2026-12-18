@@ -3317,6 +3317,10 @@ const TaskPaneApp = {
         } else {
             body.appendChild(this.buildDimensionOptionsForm(zoneId, entry, options));
         }
+        // «Mostrar todos los miembros» (plantillas): campos de Filas/Columnas
+        if (!isMeasure && (zoneId === "rows" || zoneId === "columns")) {
+            body.appendChild(this.buildAllMembersBlock(zoneId, entry, options));
+        }
 
         if (token !== this._foRenderToken) return; // ya se ha pedido otro campo
         target.replaceChildren(body);
@@ -3530,6 +3534,43 @@ const TaskPaneApp = {
             label.appendChild(hint);
         }
         return label;
+    },
+
+    /**
+     * «Miembros: Solo con datos / Todos»: con «Todos», la dimensión sale con
+     * todos los miembros de su tabla que cumplen sus filtros, aunque no tengan
+     * datos (plantillas de planificación). Se guarda en fieldOptions
+     * (allMembers) y lo aplica el SQL del informe dinámico (dracoAllMembersFrom
+     * en commands.js).
+     */
+    buildAllMembersBlock(zoneId, entry, options) {
+        const wrap = document.createElement("div");
+        wrap.className = "field-options-group";
+        const label = document.createElement("label");
+        label.className = "field-options-field-block";
+        const span = document.createElement("span");
+        span.className = "field-options-field-label";
+        span.textContent = "Miembros";
+        const select = document.createElement("select");
+        select.id = "optAllMembers";
+        [["0", "Solo con datos"], ["1", "Todos (aunque no tengan datos)"]].forEach(([v, t]) => {
+            const o = document.createElement("option");
+            o.value = v;
+            o.textContent = t;
+            select.appendChild(o);
+        });
+        select.value = options.allMembers ? "1" : "0";
+        select.title = "Todos: salen todos los miembros de la dimensión que cumplen sus filtros, aunque no tengan datos (informe dinámico).";
+        select.addEventListener("change", () => {
+            const current = this.getFieldOptions(zoneId, entry);
+            current.allMembers = select.value === "1";
+            this.setFieldOptions(zoneId, entry, current);
+            this.scheduleAutoUpdate();
+        });
+        label.appendChild(span);
+        label.appendChild(select);
+        wrap.appendChild(label);
+        return wrap;
     },
 
     buildDimensionOptionsForm(zoneId, entry, options) {
