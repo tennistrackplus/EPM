@@ -571,6 +571,18 @@
                 setMatrix(v, (r, c, val) => setCellContent(r, c, val));
             },
 
+            // Texto que se ve en cada celda (Excel: range.text). El add-in lo lee, p. ej., al guardar planificación
+            // en un eje dinámico (dracoPlanningCrossItemsForCellDynamic); sin él, «Cannot read properties of undefined».
+            get text() {
+                const out = [];
+                for (let r = r1; r <= r2; r++) {
+                    const row = [];
+                    for (let c = c1; c <= c2; c++) { const o = getCellObj(r, c); row.push(String(o.t !== undefined ? o.t : (o.v ?? ""))); }
+                    out.push(row);
+                }
+                return out;
+            },
+
             get numberFormat() {
                 const out = [];
                 for (let r = r1; r <= r2; r++) {
@@ -810,14 +822,16 @@
     const namesApi = {
         load() { return this; },
         get items() {
-            return Object.keys(namedRangesStore()).map(name => ({ name }));
+            // type "Range" como en Excel: el add-in descarta los nombres que no lo son (p. ej. un =#REF!) y,
+            // sin él, no encontraba Draco_<n>_Rows al pulsar el +/- de una jerarquía (no expandía ni contraía)
+            return Object.keys(namedRangesStore()).map(name => ({ name, type: "Range" }));
         },
         getItem(name) {
             const stored = namedRangesStore()[name];
             if (!stored) throw new Error(`host-bridge: nombre definido "${name}" no existe.`);
             const rng = () => makeRange(stored.r1, stored.c1, stored.r2, stored.c2, stored.sheet);
             // getRangeOrNullObject: lo usa la planificación del add-in (marcar celdas editadas, validar dimensiones)
-            return { load() { return this; }, name, getRange: rng, getRangeOrNullObject: rng };
+            return { load() { return this; }, name, type: "Range", getRange: rng, getRangeOrNullObject: rng };
         },
         getItemOrNullObject(name) {
             const stored = namedRangesStore()[name];
