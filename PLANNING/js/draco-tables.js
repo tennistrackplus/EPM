@@ -1054,12 +1054,21 @@ const DracoTables = {
     // TABLAS DRACO DEFINIDAS EN EL JSON (p. ej. por un agente de IA)
     //   spec.dracoNew = [{ key, name, description, cube, rows: [...], cols: [...], measures: [...],
     //                      measuresIn: "cols"|"rows", filters: { "DIM.ATTR": ["v1", ...] }, subtotals: true|false }]
-    //   campo de un eje: "DIM.ATRIBUTO" o "DIM>Nombre de jerarquía" (despliegue +/-).
+    //   campo de un eje: "DIM.ATRIBUTO" o "DIM>Nombre de jerarquía" (despliegue +/-), o con opciones del campo
+    //     (las del diseñador): { field: "DIM>Jerarquía", allMembers: true, leavesOnly: true, displayMode: "ID"|"TEXT"|"ID_TEXT", showTotals: true }
+    //   filtros: "DIM.ATTR": ["v1", ...]  ·  "DIM.ATTR": { values: [...], exclude: [...] }
+    //            "DIM>Jerarquía": { "ATTR": "valor" | [...] }  ·  "DIM>Jerarquía": { include: { "ATTR": ... }, exclude: { "ATTR": ... } }
+    //   measuresIn: "filters" (una sola medida, en la zona de filtros, como en el diseñador)
+    //   measureOptions: { "MEDIDA": { planificable, numberFormat, decimals, aggregation } }
+    //   planning: true (informe de planificación) · dimensionsBehavior: { DIM: { required, mode } } (propiedades del informe)
     // Se valida TODO contra el modelo del cubo antes de crear nada; cada tabla se crea con el mismo motor y el
     // mismo guardado que el diseñador. Devuelve { key: { id, name } }.
     // ---------------------------------------------------------------------
     parseFieldRef(ref) {
-        if (ref && typeof ref === "object") return { dim: ref.dim || ref.dimension, attr: ref.attr || ref.attribute, hier: ref.hierarchy || ref.hier };
+        if (ref && typeof ref === "object") {
+            if (ref.field) return this.parseFieldRef(String(ref.field));
+            return { dim: ref.dim || ref.dimension, attr: ref.attr || ref.attribute, hier: ref.hierarchy || ref.hier };
+        }
         const t = String(ref || "").trim();
         const h = t.indexOf(">");
         if (h > 0) return { dim: t.slice(0, h).trim(), hier: t.slice(h + 1).trim() };
@@ -1075,6 +1084,20 @@ const DracoTables = {
         (model.fields || []).forEach(f => { if (f.type === "DIMENSION") dims[up(f.name)] = f; else if (f.type === "MEASURE") meas[up(f.name)] = f; });
         const sub = d.subtotals === true || d.subtotals === "X";
         const fieldOptions = {};
+        const OPT_KEYS = ["allMembers", "leavesOnly", "displayMode", "showTotals"];
+        const fieldOpts = (ref, zone, dimName, name, isHier) => {
+            if (!ref || typeof ref !== "object") return;
+            const picked = {};
+            OPT_KEYS.forEach(k => { if (ref[k] !== undefined) picked[k] = ref[k]; });
+            if (!Object.keys(picked).length) return;
+            if (picked.displayMode !== undefined && ["ID", "TEXT", "ID_TEXT"].indexOf(picked.displayMode) < 0) {
+                errors.push(`«${d.name || d.key}»: displayMode de ${dimName}.${name} debe ser "ID", "TEXT" o "ID_TEXT".`);
+            }
+            if (picked.leavesOnly && !isHier) errors.push(`«${d.name || d.key}»: «Solo hojas» (leavesOnly) es para jerarquías; ${dimName}.${name} no lo es.`);
+            // mismos valores por defecto que el diseñador al tocar las opciones de un campo
+            fieldOptions[`${zone}|${dimName}|${name}`] = Object.assign({ showTotals: false, sortOrder: "none", expandToLevel: null, visibleLevels: null, displayMode: "ID" },
+                fieldOptions[`${zone}|${dimName}|${name}`] || {}, picked);
+        };
         const axis = (list, zone) => {
             const entries = [], items = [];
             (Array.isArray(list) ? list : []).forEach(ref => {
@@ -1086,6 +1109,7 @@ const DracoTables = {
                     if (!h) { errors.push(`«${d.name || d.key}»: la dimensión ${dim.name} no tiene la jerarquía «${r.hier}».`); return; }
                     h.levels.forEach((l, i) => entries.push([dim.name, l.attribute, i + 1, h.name, "", ""]));
                     items.push({ dimension: dim.name, name: h.name, isHierarchy: true });
+                    fieldOpts(ref, zone, dim.name, h.name, true);
                     return;
                 }
                 const a = (dim.attributes || []).find(x => up(x.name) === up(r.attr));
@@ -1093,6 +1117,7 @@ const DracoTables = {
                 entries.push([dim.name, a.name, 1, "", sub ? "X" : "", ""]);
                 items.push({ dimension: dim.name, name: a.name, isHierarchy: false });
                 if (sub) fieldOptions[`${zone}|${dim.name}|${a.name}`] = { showTotals: true };
+                fieldOpts(ref, zone, dim.name, a.name, false);
             });
             return { entries, items };
         };
@@ -1150,18 +1175,64 @@ const DracoTables = {
         if (!mEntries.length) errors.push(`«${d.name || d.key}»: indica al menos una medida.`);
         if (!d.kpiMode && !rows.entries.length && !cols.entries.length) errors.push(`«${d.name || d.key}»: pon al menos un campo en filas o en columnas.`);
         const filters = [];
+        const listOf = (v) => (Array.isArray(v) ? v : (v === undefined || v === null ? [] : [v])).map(String).filter(x => x !== "");
         Object.keys(d.filters || {}).forEach(k => {
             const r = this.parseFieldRef(k);
             const dim = dims[up(r.dim)];
+            const fv = d.filters[k];
+            // filtro de JERARQUÍA (selector de miembros del diseñador): items { attribute, value } incluidos / excluidos
+            if (r.hier) {
+                const h = dim && (dim.hierarchies || []).find(x => up(x.name) === up(r.hier));
+                if (!h) { errors.push(`«${d.name || d.key}»: el filtro «${k}» no es una jerarquía del cubo.`); return; }
+                const plain = fv && typeof fv === "object" && !Array.isArray(fv) && fv.include === undefined && fv.exclude === undefined;
+                const toItems = (obj) => {
+                    const out = [];
+                    Object.keys(obj || {}).forEach(attr => {
+                        const a = (dim.attributes || []).find(x => up(x.name) === up(attr));
+                        if (!a) { errors.push(`«${d.name || d.key}»: en el filtro «${k}», «${attr}» no es un atributo de ${dim.name}.`); return; }
+                        listOf(obj[attr]).forEach(v => out.push({ attribute: a.name, value: v }));
+                    });
+                    return out;
+                };
+                if (!fv || typeof fv !== "object" || Array.isArray(fv)) { errors.push(`«${d.name || d.key}»: el filtro de jerarquía «${k}» debe ser { "ATRIBUTO": "valor" } o { include, exclude }.`); return; }
+                const items = toItems(plain ? fv : fv.include), excludeItems = plain ? [] : toItems(fv.exclude);
+                if (!items.length && !excludeItems.length) return;
+                filters.push({ dimension: dim.name, name: h.name, isHierarchy: true, realAttribute: "", value: JSON.stringify({ mode: "list", items, excludeItems }) });
+                return;
+            }
             const a = dim && (dim.attributes || []).find(x => up(x.name) === up(r.attr));
             if (!a) { errors.push(`«${d.name || d.key}»: el filtro «${k}» no es un campo del cubo.`); return; }
-            const vals = (Array.isArray(d.filters[k]) ? d.filters[k] : [d.filters[k]]).map(String).filter(v => v !== "");
+            // { values, exclude }: incluir y/o excluir valores (como el diálogo de filtro del diseñador)
+            if (fv && typeof fv === "object" && !Array.isArray(fv)) {
+                const values = listOf(fv.values), excludeValues = listOf(fv.exclude);
+                if (!values.length && !excludeValues.length) return;
+                filters.push({ dimension: dim.name, name: a.name, isHierarchy: false, realAttribute: a.name,
+                    value: JSON.stringify({ mode: "list", attribute: a.name, values, ranges: [], excludeValues, excludeRanges: [] }) });
+                return;
+            }
+            const vals = listOf(fv);
             if (!vals.length) return;
             filters.push({ dimension: dim.name, name: a.name, isHierarchy: false, realAttribute: a.name, value: JSON.stringify({ mode: "list", values: vals }) });
         });
-        const inRows = d.measuresIn === "rows";
-        const er = inRows ? rows.entries.concat(mEntries) : rows.entries, ec = inRows ? cols.entries : cols.entries.concat(mEntries);
-        const ir = inRows ? rows.items.concat(mItems) : rows.items, ic = inRows ? cols.items : cols.items.concat(mItems);
+        const inRows = d.measuresIn === "rows", inFilters = d.measuresIn === "filters";
+        if (inFilters) {
+            // como en el diseñador: UNA medida en la zona de filtros (no ocupa fila ni columna)
+            if (mItems.length !== 1) errors.push(`«${d.name || d.key}»: con "measuresIn": "filters" va una sola medida.`);
+            else filters.push({ dimension: "MEASURE", name: mItems[0].name, isHierarchy: false, realAttribute: mItems[0].name, value: "" });
+        }
+        const mZone = inFilters ? "filters" : (inRows ? "rows" : "columns");
+        const MOPT_KEYS = ["planificable", "numberFormat", "decimals", "aggregation"];
+        Object.keys(d.measureOptions || {}).forEach(mn => {
+            const f = meas[up(mn)];
+            if (!f || !mItems.some(x => x.name === f.name)) { errors.push(`«${d.name || d.key}»: measureOptions «${mn}» no es una medida de la tabla.`); return; }
+            const picked = {};
+            MOPT_KEYS.forEach(k => { if (d.measureOptions[mn] && d.measureOptions[mn][k] !== undefined) picked[k] = d.measureOptions[mn][k]; });
+            fieldOptions[`${mZone}|MEASURE|${f.name}`] = Object.assign({ numberFormat: "number", decimals: 2, aggregation: "", planificable: false,
+                dimensionsBehaviorCustom: false, dimensionsBehavior: {} }, picked);
+        });
+        const mE = inFilters ? [] : mEntries, mI = inFilters ? [] : mItems;
+        const er = inRows ? rows.entries.concat(mE) : rows.entries, ec = inRows ? cols.entries : cols.entries.concat(mE);
+        const ir = inRows ? rows.items.concat(mI) : rows.items, ic = inRows ? cols.items : cols.items.concat(mI);
         // celdas de inicio: cabeceras de columna desde la fila 2; las filas empiezan debajo (rangos como el diseñador)
         const colL = (n) => { let t = ""; for (let x = n; x > 0; x = Math.floor((x - 1) / 26)) t = String.fromCharCode(65 + (x - 1) % 26) + t; return t; };
         // columnas de cabecera de fila: una por campo (una jerarquía ocupa UNA columna, con sangría por nivel);
@@ -1187,8 +1258,24 @@ const DracoTables = {
                 cells[`${1 + stFields.length}_${col - 1}`] = { f: `=EPM_VALUE("MEASURE",${q(m)},"","")`, v: "" };
             });
         }
+        // propiedades del informe: planificación y comportamiento de las dimensiones (pestaña de propiedades del diseñador)
+        let props = null;
+        if (d.planning !== undefined || d.dimensionsBehavior !== undefined) {
+            props = {};
+            if (d.planning !== undefined) props.planningReport = !!d.planning;
+            if (d.dimensionsBehavior !== undefined) {
+                const db = {};
+                if (!d.dimensionsBehavior || typeof d.dimensionsBehavior !== "object") errors.push(`«${d.name || d.key}»: "dimensionsBehavior" debe ser un objeto.`);
+                else Object.keys(d.dimensionsBehavior).forEach(k => {
+                    const dim = dims[up(k)];
+                    if (!dim) { errors.push(`«${d.name || d.key}»: dimensionsBehavior «${k}» no es una dimensión del cubo.`); return; }
+                    db[dim.name] = Object.assign({ required: false, mode: "null" }, d.dimensionsBehavior[k] || {});
+                });
+                props.dimensionsBehavior = db;
+            }
+        }
         return {
-            errors, cells,
+            errors, cells, props,
             design: {
                 filters, rows: ir, columns: ic, expandedRows: er, expandedCols: ec, rowsStatic: false, colsStatic: !!stLines,
                 fieldOptions, resultSheetName: "Hoja1",
@@ -1212,7 +1299,7 @@ const DracoTables = {
             const model = await this.resolveModel(project, cube);
             const comp = this.compileNewDesign(model, Object.assign({}, d, { cube: cube.name }));
             if (comp.errors.length) { errors.push(...comp.errors); continue; }
-            prepared.push({ d, cube, model, design: comp.design, cells: comp.cells });
+            prepared.push({ d, cube, model, design: comp.design, cells: comp.cells, props: comp.props });
         }
         if (errors.length) {
             const err = this.fail("INVALID", "No se ha creado ninguna tabla. " + errors.slice(0, 6).join(" ") + (errors.length > 6 ? ` (y ${errors.length - 6} más)` : ""));
@@ -1242,6 +1329,7 @@ const DracoTables = {
                 Object.keys(p.cells).forEach(k => { store[k] = Object.assign({}, store[k] || {}, p.cells[k]); });
             }
             if (win.ReportStore.renameReport) await win.ReportStore.renameReport(rep.id, p.d.name || p.d.label || p.d.key);
+            if (p.props && win.ReportStore.saveReportProperties) await win.ReportStore.saveReportProperties(rep.id, p.props);
             return await fn(win, eng, rep);
         } finally {
             try { eng.frame.remove(); } catch (e) { /* nada */ }
