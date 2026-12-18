@@ -260,16 +260,6 @@ const Hierarchies = {
 
         const levelsJson = JSON.stringify(this.editLevels).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
         const emptyValue = this.emptyTokens().join(" | ");
-        // La columna VALOR_VACIO se crea en la migración del login (DracoSchema.evolve); si esa sesión
-        // no la ejecutó, se crea aquí antes de guardar (idempotente, una vez por sesión).
-        try {
-            if (!this._emptyColP) this._emptyColP = Provider.runQuery(`ALTER TABLE ${Provider.qualifyControl(this.TABLE)} ADD COLUMN IF NOT EXISTS VALOR_VACIO STRING`);
-            await this._emptyColP;
-        } catch (err) {
-            this._emptyColP = null;
-            UI.toast("No se pudo añadir la columna VALOR_VACIO a JERARQUIAS (hace falta permiso para modificar el esquema de control): " + err.message, "error");
-            return;
-        }
 
         try {
             if (this.editingId) {
