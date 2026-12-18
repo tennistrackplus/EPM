@@ -263,7 +263,7 @@ const DracoTables = {
                 enabled: true, type: "DIMENSION", name: dim.id,
                 relProject: dp.project, relDataset: dp.dataset, relTable: dp.table,
                 attributes: dim.attributes.map(a => ({ name: a.colId, alias: a.colId, dataType: a.type || "STRING", isKey: !!a.isKey, enabled: true })),
-                hierarchies: dim.hierarchies.map(h => ({ name: h.name, levels: h.levels.map(l => ({ attribute: l.colId })) }))
+                hierarchies: dim.hierarchies.map(h => Object.assign({ name: h.name, levels: h.levels.map(l => ({ attribute: l.colId })) }, h.emptyValue ? { emptyValue: h.emptyValue } : {}))
             });
         });
         lkml.measures.forEach(m => {
@@ -331,7 +331,7 @@ const DracoTables = {
             const inList = ids.map(id => `'${Provider.esc(id)}'`).join(", ");
             [dimRows, hierRows] = await Promise.all([
                 Provider.runQuery(`SELECT DIMENSION_ID, DIMENSION, DESCRIPCION, TABLA, CAMPOS_JSON FROM ${Provider.qualifyControl("DIMENSIONES")} WHERE DIMENSION_ID IN (${inList})`),
-                Provider.runQuery(`SELECT DIMENSION_ID, JERARQUIA, NIVELES_JSON FROM ${Provider.qualifyControl("JERARQUIAS")} WHERE DIMENSION_ID IN (${inList})`)
+                Provider.runQuery(`SELECT * FROM ${Provider.qualifyControl("JERARQUIAS")} WHERE DIMENSION_ID IN (${inList})`)
             ]);
         }
         const built = SemanticModel.build(project, { id: rows[0].CUBO_ID, name: rows[0].CUBOS, description: rows[0].DESCRIPCION, table: rows[0].TABLA }, spec, dimRows, hierRows);
@@ -349,7 +349,7 @@ const DracoTables = {
                 enabled: true, type: "DIMENSION", name: (fk && fk.column) || d.key_column,
                 relProject: project, relDataset: d.schema || dataset, relTable: d.table,
                 attributes: (d.attributes || []).map(a => ({ name: a.column, alias: a.column, dataType: a.type || "STRING", isKey: !!a.is_key, enabled: true })),
-                hierarchies: (d.hierarchies || []).map(h => ({ name: h.name, levels: (h.levels || []).map(l => ({ attribute: l.column })) }))
+                hierarchies: (d.hierarchies || []).map(h => Object.assign({ name: h.name, levels: (h.levels || []).map(l => ({ attribute: l.column })) }, h.empty_value ? { emptyValue: h.empty_value } : {}))
             });
         });
         ((m.fact && m.fact.measures) || []).forEach(x => fields.push({ enabled: true, type: "MEASURE", name: x.column, aggregation: "SUM", format: "#,##0.00" }));

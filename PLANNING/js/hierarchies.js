@@ -43,7 +43,8 @@ const Hierarchies = {
     async loadList() {
         const wrap = document.getElementById("hierListWrap");
         try {
-            const sql = `SELECT ${this.ID_COL}, JERARQUIA, NIVELES_JSON
+            // SELECT *: VALOR_VACIO solo existe tras la migración del esquema (DracoSchema.evolve)
+            const sql = `SELECT *
                          FROM ${Provider.qualifyControl(this.TABLE)}
                          WHERE DIMENSION_ID = '${Provider.esc(this.dim[Dimensions.ID_COL])}'
                          ORDER BY JERARQUIA`;
@@ -64,6 +65,7 @@ const Hierarchies = {
                                 <div>
                                     <strong>${UI.escapeHtml(h.JERARQUIA)}</strong>
                                     <span class="hier-chip-levels">${UI.escapeHtml(names || "(sin niveles)")}</span>
+                                    ${h.VALOR_VACIO ? `<span class="hier-chip-levels">Valor vacío: ${UI.escapeHtml(h.VALOR_VACIO)}</span>` : ""}
                                 </div>
                                 <div class="row-actions">
                                     <button data-edit-hier="${h[this.ID_COL]}" title="Editar">✎</button>
@@ -99,6 +101,10 @@ const Hierarchies = {
                         <label>Nombre de la jerarquía</label>
                         <input type="text" id="hierNameInput" placeholder="Ej. Geografía" value="${editing ? UI.escapeHtml(editing.JERARQUIA) : ""}">
                     </div>
+                    <div class="form-group" style="flex:1;">
+                        <label title="Ese valor en un nivel significa que el nodo no tiene hijo ahí (p. ej. ---). Varios separados por |">Valor vacío (opcional)</label>
+                        <input type="text" id="hierEmptyInput" placeholder="Ej. ---  (varios con |)" value="${editing && editing.VALOR_VACIO ? UI.escapeHtml(editing.VALOR_VACIO) : ""}">
+                    </div>
                     <button class="btn btn-secondary btn-sm" id="btnCancelHier">Cancelar</button>
                     <button class="btn btn-primary btn-sm" id="btnSaveHier">Guardar jerarquía</button>
                 </div>
@@ -123,8 +129,16 @@ const Hierarchies = {
         document.getElementById("btnCancelHier").addEventListener("click", () => { wrap.innerHTML = ""; });
         document.getElementById("btnSaveHier").addEventListener("click", () => this.save());
 
+        document.getElementById("hierEmptyInput").addEventListener("change", () => this.updatePreview());
         this.renderPoolAndLevels();
         this.updatePreview();
+    },
+
+    /** Valores del campo «Valor vacío» (separados por |), sin espacios ni repetidos */
+    emptyTokens() {
+        const el = document.getElementById("hierEmptyInput");
+        const toks = String((el && el.value) || "").split("|").map(t => t.trim()).filter(t => t !== "");
+        return Array.from(new Set(toks));
     },
 
     renderPoolAndLevels() {
@@ -204,7 +218,7 @@ const Hierarchies = {
             const sql = `SELECT DISTINCT ${this.editLevels.map(c => `${c} AS ${c}`).join(", ")} FROM ${this.fullTable} ORDER BY ${cols} LIMIT 300`;
             const rows = await Provider.runQuery(sql);
             box.innerHTML = rows.length
-                ? this.buildTreeHtml(rows, this.editLevels, 0)
+                ? this.buildTreeHtml(rows, this.editLevels, 0, new Set(this.emptyTokens()))
                 : `<div class="hierarchy-pool-empty">La tabla todavía no tiene datos que previsualizar.</div>`;
         } catch (err) {
             box.innerHTML = `<div class="hierarchy-pool-empty">No se pudo generar la vista previa: ${UI.escapeHtml(err.message)}</div>`;
@@ -212,11 +226,13 @@ const Hierarchies = {
     },
 
     /** Agrupa filas planas en un árbol anidado según el orden de niveles */
-    buildTreeHtml(rows, levels, depth) {
+    buildTreeHtml(rows, levels, depth, empties) {
         if (depth >= levels.length) return "";
         const col = levels[depth];
         const groups = new Map();
         rows.forEach(r => {
+            // «Valor vacío»: el nodo padre no tiene hijo en este nivel (no se pinta)
+            if (empties && depth > 0 && r[col] !== null && r[col] !== undefined && empties.has(String(r[col]).trim())) return;
             const key = r[col] ?? "(vacío)";
             if (!groups.has(key)) groups.set(key, []);
             groups.get(key).push(r);
@@ -225,7 +241,7 @@ const Hierarchies = {
         const items = Array.from(groups.entries()).slice(0, 50).map(([key, subRows]) => `
             <li class="hier-preview-node">
                 <div class="hier-preview-label"><span class="hier-preview-level-tag">N${depth + 1}</span><span class="hier-preview-value">${UI.escapeHtml(key)}</span></div>
-                ${depth + 1 < levels.length ? `<ul class="hier-preview-children">${this.buildTreeHtml(subRows, levels, depth + 1)}</ul>` : ""}
+                ${depth + 1 < levels.length ? `<ul class="hier-preview-children">${this.buildTreeHtml(subRows, levels, depth + 1, empties)}</ul>` : ""}
             </li>`).join("");
 
         return `<ul class="hier-preview-root">${items}</ul>`;
@@ -243,20 +259,21 @@ const Hierarchies = {
         }
 
         const levelsJson = JSON.stringify(this.editLevels).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        const emptyValue = this.emptyTokens().join(" | ");
 
         try {
             if (this.editingId) {
                 const sql = `UPDATE ${Provider.qualifyControl(this.TABLE)}
-                    SET JERARQUIA = '${Provider.esc(name)}', NIVELES_JSON = '${levelsJson}', FECHA_MODIFICACION = CURRENT_TIMESTAMP()
+                    SET JERARQUIA = '${Provider.esc(name)}', NIVELES_JSON = '${levelsJson}', VALOR_VACIO = ${emptyValue ? `'${Provider.esc(emptyValue)}'` : "NULL"}, FECHA_MODIFICACION = CURRENT_TIMESTAMP()
                     WHERE ${this.ID_COL} = '${Provider.esc(this.editingId)}'`;
                 await Provider.runQuery(sql);
                 UI.toast(`Jerarquía "${name}" actualizada.`, "success");
             } else {
                 const id = Provider.newId();
                 const sql = `INSERT INTO ${Provider.qualifyControl(this.TABLE)}
-                    (${this.ID_COL}, DIMENSION_ID, PROYECTO_ID, JERARQUIA, NIVELES_JSON, USUARIO, FECHA_CREACION, FECHA_MODIFICACION)
+                    (${this.ID_COL}, DIMENSION_ID, PROYECTO_ID, JERARQUIA, NIVELES_JSON, VALOR_VACIO, USUARIO, FECHA_CREACION, FECHA_MODIFICACION)
                     VALUES ('${Provider.esc(id)}', '${Provider.esc(this.dim[Dimensions.ID_COL])}', '${Provider.esc(this.project.PROYECTO_ID)}',
-                            '${Provider.esc(name)}', '${levelsJson}', ${Provider.currentUserExpr()}, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())`;
+                            '${Provider.esc(name)}', '${levelsJson}', ${emptyValue ? `'${Provider.esc(emptyValue)}'` : "NULL"}, ${Provider.currentUserExpr()}, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())`;
                 await Provider.runQuery(sql);
                 UI.toast(`Jerarquía "${name}" creada.`, "success");
             }

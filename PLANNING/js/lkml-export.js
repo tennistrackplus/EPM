@@ -125,7 +125,9 @@ const LkmlExport = {
             // (LookML no tiene un bloque nativo de jerarquía genérica).
             (dim.hierarchies || []).forEach(hier => {
                 if (!hier.levels || hier.levels.length === 0) return;
-                lines.push(`  # Jerarquía "${hier.name}":`);
+                // Mismo formato que el add-in (lkmlExport.js): (vacío: "...") si tiene valor vacío
+                const ev = hier.empty_value ? ` (vacío: "${String(hier.empty_value).replace(/"/g, "'")}")` : "";
+                lines.push(`  # Jerarquía "${hier.name}"${ev}:`);
                 hier.levels.forEach(lvl => {
                     lines.push(`  #   ${lvl.level}. ${lvl.attribute}`);
                 });
