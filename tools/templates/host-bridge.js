@@ -70,7 +70,7 @@
     // iframe en el padre).
     try {
         const params = new URLSearchParams(window.location.search);
-        if (params.has("wteDialogId")) window.__wteDialogId = parseInt(params.get("wteDialogId"), 10);
+        if (params.has("wteDialogId")) window.__wteDialogId = String(params.get("wteDialogId"));
     } catch (e) { /* no debería fallar nunca */ }
 
     // El anfitrión (diseñador de Tablas Draco o motor sin interfaz) crea el iframe y le cuelga
@@ -102,9 +102,20 @@
         return { c: colLettersToIndex(m[1].toUpperCase()), r: parseInt(m[2], 10) - 1 };
     }
 
+    // Límites de Excel: «A:Z» (columnas enteras) y «3:5» (filas enteras) son rangos hasta el final de la hoja
+    const MAX_ROW = 1048575, MAX_COL = 16383;
+
     function parseAddress(address) {
-        const clean = String(address).split("!").pop().trim();
+        const clean = String(address).split("!").pop().trim().replace(/\$/g, "");
         const [a, b] = clean.split(":");
+        if (/^[A-Za-z]+$/.test(a) && (!b || /^[A-Za-z]+$/.test(b))) {
+            const c1 = colLettersToIndex(a.toUpperCase()), c2 = colLettersToIndex((b || a).toUpperCase());
+            return { r1: 0, c1: Math.min(c1, c2), r2: MAX_ROW, c2: Math.max(c1, c2) };
+        }
+        if (/^\d+$/.test(a) && (!b || /^\d+$/.test(b))) {
+            const r1 = parseInt(a, 10) - 1, r2 = parseInt(b || a, 10) - 1;
+            return { r1: Math.min(r1, r2), c1: 0, r2: Math.max(r1, r2), c2: MAX_COL };
+        }
         const start = parseCellRef(a);
         const end = b ? parseCellRef(b) : start;
         return {
@@ -758,6 +769,24 @@
                 return makeRange(r1 + startRow, c1 + startCol, r1 + startRow + rowCount - 1, c1 + startCol + colCount - 1, sheetName);
             },
             getCell(rr, cc) { return makeRange(r1 + rr, c1 + cc, r1 + rr, c1 + cc, sheetName); },
+            // Parte usada DENTRO de este rango (p. ej. getRange("A:Z").getUsedRangeOrNullObject() del add-in)
+            getUsedRangeOrNullObject() {
+                const cells = backingCells(sheetName);
+                let a1 = Infinity, b1 = Infinity, a2 = -1, b2 = -1;
+                Object.keys(cells).forEach(k => {
+                    const [r, c] = k.split("_").map(Number);
+                    if (r < r1 || r > r2 || c < c1 || c > c2) return;
+                    if (r < a1) a1 = r; if (c < b1) b1 = c;
+                    if (r > a2) a2 = r; if (c > b2) b2 = c;
+                });
+                if (a2 < 0) return { isNullObject: true, load() { return this; } };
+                return Object.assign({ isNullObject: false }, makeRange(a1, b1, a2, b2, sheetName));
+            },
+            getUsedRange() {
+                const r = this.getUsedRangeOrNullObject();
+                if (r.isNullObject) throw new Error("host-bridge: el rango está vacío (getUsedRange).");
+                return r;
+            },
             getEntireColumn: notImplemented("range.getEntireColumn"),
             getEntireRow: notImplemented("range.getEntireRow"),
 
@@ -786,7 +815,9 @@
         getItem(name) {
             const stored = namedRangesStore()[name];
             if (!stored) throw new Error(`host-bridge: nombre definido "${name}" no existe.`);
-            return { load() { return this; }, name, getRange: () => makeRange(stored.r1, stored.c1, stored.r2, stored.c2, stored.sheet) };
+            const rng = () => makeRange(stored.r1, stored.c1, stored.r2, stored.c2, stored.sheet);
+            // getRangeOrNullObject: lo usa la planificación del add-in (marcar celdas editadas, validar dimensiones)
+            return { load() { return this; }, name, getRange: rng, getRangeOrNullObject: rng };
         },
         getItemOrNullObject(name) {
             const stored = namedRangesStore()[name];
@@ -795,6 +826,8 @@
                 name,
                 isNullObject: !stored,
                 getRange: () => stored ? makeRange(stored.r1, stored.c1, stored.r2, stored.c2, stored.sheet) : null,
+                getRangeOrNullObject: () => stored ? makeRange(stored.r1, stored.c1, stored.r2, stored.c2, stored.sheet)
+                    : { isNullObject: true, load() { return this; } },
                 delete: () => { delete namedRangesStore()[name]; }
             };
         },
@@ -949,6 +982,7 @@
         ClearApplyTo: { all: "All", contents: "Contents", formats: "Formats" },
         CalculationMode: { automatic: "Automatic", automaticExceptTables: "AutomaticExceptTables", manual: "Manual" },
         CalculationType: { recalculate: "Recalculate", full: "Full", fullRebuild: "FullRebuild" },
+        SheetVisibility: { visible: "Visible", hidden: "Hidden", veryHidden: "VeryHidden" },   // editor de modelos (EDIT_REPORT oculta)
         ConditionalFormatType: { dataBar: "DataBar", iconSet: "IconSet" },
         IconSet: { threeTrafficLights1: "ThreeTrafficLights1", threeTrafficLights2: "ThreeTrafficLights2", threeSigns: "ThreeSigns" },
         ConditionalFormatIconRuleType: { number: "Number", percent: "Percent", percentile: "Percentile", formula: "Formula" },
@@ -977,14 +1011,21 @@
         return editor.state.taskpaneSettings;
     }
 
-    let dialogSeq = 0;
+    // SEGURIDAD (auditoría F-16): ids de diálogo aleatorios (no adivinables)
+    // y mensajes solo entre ventanas del mismo origen, comprobando quién los envía.
+    function newDialogId() {
+        const b = new Uint8Array(12);
+        crypto.getRandomValues(b);
+        return Array.from(b, x => x.toString(16).padStart(2, "0")).join("");
+    }
     const openDialogs = {};
 
     window.addEventListener("message", (ev) => {
+        if (ev.origin !== window.location.origin) return;
         const msg = ev.data;
         if (!msg || msg.__wteDialog === undefined) return;
-        const entry = openDialogs[msg.__wteDialog];
-        if (!entry) return;
+        const entry = Object.prototype.hasOwnProperty.call(openDialogs, msg.__wteDialog) ? openDialogs[msg.__wteDialog] : null;
+        if (!entry || ev.source !== entry.frame.contentWindow) return;
         if (msg.type === "childMessage") {
             (entry.handlers.DialogMessageReceived || []).forEach(h => h({ message: msg.payload }));
         }
@@ -1012,7 +1053,8 @@
             // esto, taskpane.js arranca casi al instante y decide "no hay
             // modelo/informe activo" antes de que el bootstrap termine,
             // perdiendo aparentemente el diseño e informe ya guardados.
-            const ready = window.__wteModelsReadyPromise || Promise.resolve();
+            // Un diálogo (wteDialogId en la URL) no registra modelos: no hay que esperar a nadie
+            const ready = window.__wteDialogId ? Promise.resolve() : (window.__wteModelsReadyPromise || Promise.resolve());
             return ready.then(() => {
                 callback && callback({ host: "Excel" });
                 return { host: "Excel" };
@@ -1038,7 +1080,7 @@
                 // una ventana de Office real; el resto del contrato
                 // (addEventHandler, messageChild, close) se mantiene igual.
                 displayDialogAsync(url, options, callback) {
-                    const id = ++dialogSeq;
+                    const id = newDialogId();
                     // El id se pasa por la URL (no basta con asignarlo tras
                     // el evento "load" del iframe): Office.onReady del hijo
                     // se dispara en una microtarea, ANTES de que "load"
@@ -1060,7 +1102,7 @@
                             delete openDialogs[id];
                         },
                         messageChild(msg) {
-                            frame.contentWindow.postMessage({ __wteDialog: id, type: "parentMessage", payload: msg }, "*");
+                            frame.contentWindow.postMessage({ __wteDialog: id, type: "parentMessage", payload: msg }, window.location.origin);
                         },
                         addEventHandler(eventType, handler) {
                             if (!openDialogs[id]) return;
@@ -1074,12 +1116,13 @@
                 // Lado HIJO (dentro del propio diálogo): manda un mensaje al padre.
                 messageParent(msg) {
                     const id = window.__wteDialogId;
-                    window.parent.postMessage({ __wteDialog: id, type: "childMessage", payload: msg }, "*");
+                    window.parent.postMessage({ __wteDialog: id, type: "childMessage", payload: msg }, window.location.origin);
                 },
                 addHandlerAsync(eventType, handler, callback) {
                     window.addEventListener("message", (ev) => {
+                        if (ev.origin !== window.location.origin || ev.source !== window.parent) return;
                         const m = ev.data;
-                        if (!m || m.type !== "parentMessage") return;
+                        if (!m || m.type !== "parentMessage" || m.__wteDialog !== window.__wteDialogId) return;
                         handler({ message: m.payload });
                     });
                     // Como en Office: se avisa de que el manejador ya está puesto

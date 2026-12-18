@@ -87,6 +87,26 @@
         return store[modelName] || null;
     }
 
+    /*
+     * Lectura con caché SOLO para construir las rejillas MODEL_* (que se
+     * piden 3 o más veces por informe en cada refresco): mientras el JSON
+     * guardado no cambie, no se vuelve a parsear (con modelos grandes eran
+     * decenas de ms cada vez). Las rejillas se construyen siempre nuevas
+     * (los constructores no tocan el modelo), así que el objeto en caché no
+     * sale de aquí: nadie puede modificarlo por error.
+     */
+    let _gridCacheRaw = null, _gridCacheStore = null;
+    function _readStoreForGrid() {
+        let raw;
+        try { raw = Office.context.document.settings.get(SMS_KEY); } catch (e) { return _readStoreRaw(); }
+        if (!raw) return {};
+        if (raw === _gridCacheRaw && _gridCacheStore) return _gridCacheStore;
+        const store = _readStoreRaw();
+        _gridCacheRaw = raw;
+        _gridCacheStore = store;
+        return store;
+    }
+
     async function saveModel(modelName, modelObj) {
         const store = _readStoreRaw();
         store[modelName] = modelObj;
@@ -179,15 +199,36 @@
         const rows = [];
         (fields || []).forEach((f, idx) => {
             if (!f.enabled || f.type !== "MEASURE") return;
+            // DEFINITION: medidas del modelo que no son una columna (calculadas
+            // y filtradas, ver commands.js dracoMeasureAggSQL); vacío en las normales.
+            const def = (f.measureKind === "CALC" || f.measureKind === "FILTERED")
+                ? JSON.stringify({ kind: f.measureKind, formula: f.formula || "", base: f.base || "", conditions: f.conditions || [] })
+                : "";
             rows.push([
                 idx + 1, f.name,
                 // FACT_TABLE / FACT_FIELD: la medida es una columna de la tabla
                 // de hechos (por defecto con su mismo nombre).
                 fact.project, fact.dataset, f.table || fact.table, f.field || f.name,
-                f.aggregation, f.format, modelName
+                f.aggregation, f.format, modelName, def
             ]);
         });
         return rows;
+    }
+
+    /*
+     * Atributo calculado (a.calc + a.expression, ver DracoAttrFormula en
+     * calcFormula.js): DIM_FIELD lleva la expresión SQL con las columnas SIN
+     * alias de tabla (para las consultas de valores de una sola tabla:
+     * excelService.buildAttributeSQL, vista previa de jerarquías) y la
+     * columna EXPRESSION la fórmula original, que commands.js traduce con
+     * el alias de la tabla en cada informe (dracoCol).
+     */
+    function calcAttrBareSQL(a) {
+        if (!a || !a.calc || !a.expression || !window.DracoAttrFormula) return a ? a.name : "";
+        try {
+            const dialect = (typeof Provider !== "undefined" && Provider.key) ? Provider.key() : "bigquery";
+            return window.DracoAttrFormula.toSql(a.expression, c => c, dialect);
+        } catch (e) { return a.name; }
     }
 
     function buildAttributeRows(modelName, fact, fields) {
@@ -201,8 +242,8 @@
                     rows.push([
                         idx + 1, f.name, a.name,
                         f.relProject || fact.project, f.relDataset || fact.dataset, f.relTable || fact.table,
-                        a.name, a.alias === a.name ? "" : a.alias, a.dataType,
-                        a.isKey ? "X" : "", modelName
+                        a.calc ? calcAttrBareSQL(a) : a.name, a.alias === a.name ? "" : a.alias, a.dataType,
+                        a.isKey ? "X" : "", modelName, a.calc ? (a.expression || "") : ""
                     ]);
                 });
             } else {
@@ -229,7 +270,7 @@
                         fila++, hier.name, levelIdx + 1, f.name,
                         attr ? (attr.alias || attr.name) : lvl.attribute,
                         f.relProject || fact.project, f.relDataset || fact.dataset, f.relTable || fact.table,
-                        lvl.attribute, modelName
+                        attr && attr.calc ? calcAttrBareSQL(attr) : lvl.attribute, modelName
                     ]);
                 });
             });
@@ -241,8 +282,8 @@
         MODEL_FACT: ["MODEL_NAME", "FACT_PROJECT", "FACT_DATASET", "FACT_TABLE"],
         MODEL_RELATIONSHIP: ["FILA", "DIMENSION", "FACT_PROJECT", "FACT_DATASET", "FACT_TABLE", "FACT_FIELD", "DIM_PROJECT", "DIM_DATASET", "DIM_TABLE", "DIM_FIELD", "JOIN TYPE", "MODEL_NAME"],
         MODEL_DIMENSION: ["FILA", "DIMENSION", "FACT_PROJECT", "FACT_DATASET", "FACT_TABLE", "FACT_FIELD", "DIM_PROJECT", "DIM_DATASET", "DIM_TABLE", "DIM_FIELD", "MODEL_NAME"],
-        MODEL_MEASURES: ["FILA", "MEASURE", "FACT_PROJECT", "FACT_DATASET", "FACT_TABLE", "FACT_FIELD", "AGGREGATION", "FORMAT", "MODEL_NAME"],
-        MODEL_ATRIBUTES: ["FILA", "DIMENSION", "ATRIBUTE", "DIM_PROJECT", "DIM_DATASET", "DIM_TABLE", "DIM_FIELD", "DISPLAY_NAME", "DATA_TYPE", "IS_KEY", "MODEL_NAME"],
+        MODEL_MEASURES: ["FILA", "MEASURE", "FACT_PROJECT", "FACT_DATASET", "FACT_TABLE", "FACT_FIELD", "AGGREGATION", "FORMAT", "MODEL_NAME", "DEFINITION"],
+        MODEL_ATRIBUTES: ["FILA", "DIMENSION", "ATRIBUTE", "DIM_PROJECT", "DIM_DATASET", "DIM_TABLE", "DIM_FIELD", "DISPLAY_NAME", "DATA_TYPE", "IS_KEY", "MODEL_NAME", "EXPRESSION"],
         MODEL_HIER: ["FILA", "HIERARCHY", "NIVEL", "DIMENSION", "ATRIBUTO", "DIM_PROJECT", "DIM_DATASET", "DIM_TABLE", "DIM_FIELD", "MODEL_NAME"]
     };
 
@@ -264,10 +305,16 @@
      *                    activo (hueco ya preparado para el futuro selector).
      */
     async function getModelGrid(sheetName, modelNameOverride) {
+        return getModelGridSync(sheetName, modelNameOverride);
+    }
+
+    // Misma lectura, síncrona (no hay nada asíncrono en ella): la usan
+    // ReportStore y el taskpane cuando necesitan el resultado al instante.
+    function getModelGridSync(sheetName, modelNameOverride) {
         const header = HEADERS[sheetName];
 
         if (sheetName === "MODEL_FACT") {
-            const store = _readStoreRaw();
+            const store = _readStoreForGrid();
             const rows = Object.keys(store).sort().map(name => buildFactRow(name, store[name].fact));
             return { values: [header, ...rows], startRow: 0, startCol: 0 };
         }
@@ -277,7 +324,7 @@
             return { values: [header], startRow: 0, startCol: 0 };
         }
 
-        const model = getModel(modelName);
+        const model = _readStoreForGrid()[modelName] || null;
         if (!model) {
             return { values: [header], startRow: 0, startCol: 0 };
         }
@@ -307,6 +354,7 @@
         getActiveModelName,
         setActiveModelName,
         getModelGrid,
+        getModelGridSync,
         // expuestos por si hace falta reconstruir filas a mano en otro sitio
         buildRelationshipRows,
         buildDimensionRows,
@@ -341,6 +389,7 @@ window.DracoPlanningGate = {
     },
 
     canWrite() {
+        if (window.Provider && typeof Provider.canWrite === "function") return Provider.canWrite();
         return !(window.BQ && typeof BQ.canWriteBigQuery === "function") || BQ.canWriteBigQuery();
     },
 
