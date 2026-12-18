@@ -5447,8 +5447,21 @@ function buildDenseRankExpression(orderParts, alias) {
         + "    ) AS " + alias;
 }
 
+/**
+ * SELECT final: con DISTINCT si alguna jerarquía de los ejes tiene «valor vacío».
+ * En una rama que acaba antes del último nivel, los conjuntos de agrupación de
+ * los niveles más bajos devuelven la MISMA fila (los niveles vacíos pasan a NULL
+ * y el importe es el mismo): sin DISTINCT el motor las devuelve todas repetidas
+ * (con 13 niveles, el triple de filas) y el pintado se queda con una.
+ */
+function dracoFinalSelectKeyword() {
+    const axis = [...(ReportState.Columns || []), ...(ReportState.Rows || [])];
+    const hasEmpty = axis.some(f => DracoEmptyVals.has((String(f.Dimension) + "|" + String(f.SqlAttr || f.AttributeName)).toUpperCase()));
+    return hasEmpty ? "SELECT DISTINCT" : "SELECT";
+}
+
 function buildFinalSelect() {
-    let sql = "SELECT" + CRLF + CRLF;
+    let sql = dracoFinalSelectKeyword() + CRLF + CRLF;
 
     sql += buildDenseRankExpression(ReportState.Columns.filter(c => c.Hierarchy > 0).map(dracoOrderPart), "ROW_ID") + "," + CRLF + CRLF;
     sql += buildDenseRankExpression(ReportState.Rows.filter(r => r.Hierarchy > 0).map(dracoOrderPart), "COLUMN_ID");
@@ -5643,7 +5656,7 @@ function buildAxisOrderByWithSubtotals(fields, subtotalsOnTop) {
  *     (fieldFinalExpressionWithSubtotal), en vez de mostrarse tal cual.
  */
 function buildFinalSelectWithSubtotals(atributesGrid, subtotalsOnTop) {
-    let sql = "SELECT" + CRLF + CRLF;
+    let sql = dracoFinalSelectKeyword() + CRLF + CRLF;
 
     sql += buildDenseRankExpression(buildAxisOrderByWithSubtotals(ReportState.Columns, subtotalsOnTop), "ROW_ID") + "," + CRLF + CRLF;
     sql += buildDenseRankExpression(buildAxisOrderByWithSubtotals(ReportState.Rows, subtotalsOnTop), "COLUMN_ID");
