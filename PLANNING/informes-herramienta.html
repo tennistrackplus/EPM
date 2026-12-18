@@ -7766,6 +7766,7 @@ var HPEND=null;
    \u00ABGuardar como\u00BB y se borran con el informe). Junto a los cubos del proyecto, son los modelos que
    pueden usar las Tablas, Gr\u00E1ficos y KPI Draco. */
 var SM={list:null,cubes:null,key:'',loading:false,err:null};
+if(sbState.open==='models') setTimeout(smRender,0);   /* panel de modelos abierto al arrancar (estado guardado) */
 function cubeOpts(cubes,sel,opt){
   var c=(cubes||[]).filter(function(x){ return x.kind!=='model'; }), m=(cubes||[]).filter(function(x){ return x.kind==='model'; });
   var g=function(lbl,l){ return l.length?'<optgroup label="'+esc(lbl)+'">'+l.map(function(x){ return opt(x.name,x.name,x.name===sel); }).join('')+'</optgroup>':''; };
@@ -7780,6 +7781,8 @@ function smLoad(){
   },function(e){ SM.loading=false; SM.err=e; smRender(); });
 }
 function smRender(){
+  /* al arrancar, layoutBars puede llamar antes de que exista SM (se pinta al declararlo, abajo) */
+  if(typeof SM==='undefined'||!SM) return;
   var el=$('smBody'); if(!el) return;
   if(!HOSTED){ el.innerHTML='<p class="sm-empty">Los modelos sem\u00E1nticos se gestionan dentro de Draco Planning.</p>'; return; }
   if(SM.key!==hostScope().join(',')) smInvalidate();
