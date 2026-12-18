@@ -1009,8 +1009,12 @@ const DracoTables = {
         const eng = this.engines.get(this.key(project.PROYECTO_ID, id));
         if (!eng) throw this.fail("NO_ENGINE", "No se ha podido preparar la tabla para guardar. Inténtalo de nuevo.");
         const g = first.grid;
+        // filtros de la barra («Filtrar directamente»): también al GUARDAR. El add-in recompone los filtros del informe al
+        // validar (loadReportDefinition) y, sin ellos, grabaría los valores fijos de la tabla (p. ej. REAL viendo PPTO).
+        const rf = await this.validRuntimeFilters(project, (await this.get(project.PROYECTO_ID, id)).CUBO, (opts && opts.filters) || []);
         const job = eng.chain.then(async () => {
             const win = eng.frame.contentWindow;
+            win.__dracoRuntimeFilters = rf.length ? rf.map(f => ({ dim: f.dim, attr: f.attr, value: f.value, rep: f.rep })) : null;
             const ranges = this.planningRanges(eng.host);
             const editable = (r, c) => ranges.some(x => r >= x.r1 && r <= x.r2 && c >= x.c1 && c <= x.c2);
             const store = eng.host.state.cells;
@@ -1042,6 +1046,7 @@ const DracoTables = {
             } finally {
                 // el registro de celdas modificadas se vacía siempre: la página conserva lo tecleado y lo reenvía
                 if (written) { try { await win.flushDracoPlanningModifiedCells(); } catch (e) { /* nada */ } }
+                win.__dracoRuntimeFilters = null;
             }
         });
         eng.chain = job.catch(() => {});
