@@ -3,6 +3,21 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Tarjetas con hipervínculo
+- Las cifras, los KPIs Draco y las tarjetas pueden llevar a una sección, una barra lateral, un popup (`target`) o una dirección web (`url`, en otra pestaña).
+- Con enlace, al pasar el ratón se marca el contorno con el color principal y sale la mano. También funciona con el teclado.
+
+## Nuevo componente de estructura: Barra lateral
+- Panel que sale por la derecha o la izquierda. Se trabaja como una sección (título, subtítulo, columnas y cualquier objeto) y tiene tamaño (cinco medidas o ancho exacto en px) y lado.
+- En la página está oculta. La muestra una opción del menú, un botón, un enlace o la acción «Abrir / cerrar popup o barra lateral»; la página de fondo no se mueve. Se cierra con la X, Esc o pulsando fuera.
+- Al diseñar también está oculta: aparece al seleccionar en la estructura la barra o cualquier elemento suyo.
+- En el JSON es una sección con `"popup":true, "drawer":true, "side":"right|left", "size":"sm|md|lg|xl|half", "width"?`. No sale en PDF ni PowerPoint, igual que los popups.
+- **Correcciones del Popup:** el botón «Popup» de la paleta no añadía nada; cerrar un popup ya no devuelve la página arriba; y los filtros que solo afectan a un popup o barra lateral ahora se ven siempre (antes nunca).
+
+## Corrección: enlaces en la vista previa y menú oculto al diseñar
+- Los enlaces a secciones (menú, logo, botones y pie) cargaban la herramienta dentro del marco de la vista previa en vez de ir a la sección. Ahora se desplazan a ella con JavaScript.
+- El menú desaparecía por debajo de un ancho fijo, y al diseñar las barras laterales dejan la página más estrecha. Ahora se mide el hueco real: primero se compacta y, si no cabe, sale un botón ☰ con las opciones (en todos los perfiles, también en móvil).
+
 ## Menú: logo por URL, opciones enlazadas a secciones y estilo «Claro amplio»
 - **Corrección:** el panel del Menú editaba `nav.items`, una lista que la página no pintaba, y por eso no salían las opciones del `.draco` (`nav.links`). Ahora panel y página usan `nav.links`. Si un informe solo tenía `nav.items`, pasan a `nav.links` al editarlo.
 - **Logo:** el campo Icono pasa a ser **Logo (URL de la imagen)** (`nav.logo`, https o `data:image`). Si la imagen no carga se ve la marca de siempre. `nav.name:false` oculta el nombre junto al logo. Con la marca «Empresa · Aplicación», el logo sustituye a la empresa.
