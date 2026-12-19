@@ -1408,6 +1408,113 @@ const DracoTables = {
     },
 
     /** validateOnly: solo comprueba todas las definiciones (para luego crearlas de una en una, mostrando el avance). */
+    /**
+     * EXPORTAR / IMPORTAR con el informe (.draco): "dracoTables" = [{ id, name, description, cube, definition }].
+     * La definición va completa, tal como se guarda, salvo el modelo semántico; los ajustes que se guardan como texto JSON
+     * (epm_reports, epm_variables...) van como objetos para poder leerlos y modificarlos.
+     */
+    tableToSpec(row) {
+        const def = JSON.parse(row.DEFINICION_JSON || "{}"), settings = {};
+        Object.keys(def.settings || {}).forEach(k => {
+            if (k === "epm_semanticModels") return;
+            const v = def.settings[k];
+            let o = null;
+            if (typeof v === "string" && /^\s*[[{]/.test(v)) { try { o = JSON.parse(v); } catch (e) { o = null; } }
+            settings[k] = o || v;
+        });
+        return { id: String(row.TABLA_DRACO_ID), name: row.NOMBRE || "", description: row.DESCRIPCION || "", cube: row.CUBO || "", definition: Object.assign({}, def, { settings }) };
+    },
+
+    /** Tablas Draco que usa una página, para llevarlas en el fichero exportado. */
+    async exportSpecs(project, spec) {
+        const out = [];
+        for (const id of this.refsOf(spec)) {
+            try { out.push(this.tableToSpec(await this.get(project.PROYECTO_ID, id))); }
+            catch (e) { if (e.code !== "NOT_FOUND") throw e; }      // ya no existe: la página tampoco la pinta
+        }
+        return out;
+    },
+
+    /**
+     * Al importar: compara cada tabla del fichero con la guardada. Igual -> no se toca. Distinta -> se reemplaza en el
+     * momento, con el MISMO identificador (lo que ya la usa sigue funcionando). Si no existe en este proyecto, o es de otro
+     * informe (scope = dueños de este) y ha cambiado -> se crea una nueva. Primero se comprueban todas; con validateOnly, solo eso.
+     * Devuelve { map: { id del fichero: id nuevo }, replaced: [nombres], created: [nombres] }.
+     */
+    async syncFromSpec(project, list, scope, owner, validateOnly) {
+        const canon = (v) => Array.isArray(v) ? v.map(canon) : (v && typeof v === "object") ? Object.keys(v).sort().reduce((o, k) => { if (v[k] !== undefined) o[k] = canon(v[k]); return o; }, {}) : v;
+        const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+        const out = { map: {}, replaced: [], created: [] }, jobs = [];
+        for (const x of (Array.isArray(list) ? list : [])) {
+            const name = (x && (x.name || x.id)) || "tabla";
+            if (!x || !x.id || !x.definition || !x.definition.settings || !x.definition.settings.epm_reports) throw this.fail("INVALID", `La definición de «${name}» no está completa en el fichero.`);
+            let row = null;
+            try { row = await this.get(project.PROYECTO_ID, x.id); } catch (e) { if (e.code !== "NOT_FOUND") throw e; }
+            if (row) {
+                const cur = this.tableToSpec(row);
+                if (same([cur.name, cur.description, cur.cube, cur.definition], [x.name || "", x.description || "", x.cube || "", x.definition])) continue;
+            }
+            const mine = row && (!row.INFORME_ID || (scope || []).indexOf(row.INFORME_ID) >= 0);
+            jobs.push({ x, name, row, replace: !!mine, built: await this.buildFromSpec(project, x, row) });
+        }
+        if (validateOnly) return { count: jobs.length };
+        for (const j of jobs) {
+            const res = await this.save({
+                id: j.replace ? j.x.id : null, projectId: project.PROYECTO_ID, nombre: j.x.name || "", descripcion: j.x.description || "", cubo: j.built.cube,
+                definition: j.built.definition, sql: j.built.sql, modeloFecha: j.built.modeloFecha, owner: owner || null, autoName: j.name
+            });
+            if (j.replace) out.replaced.push(res.nombre); else { out.map[j.x.id] = res.id; out.created.push(res.nombre); }
+        }
+        if (jobs.length) this._kpiCache = {};      // los valores de KPI en caché ya no valen
+        return out;
+    },
+
+    /** Monta en un motor aparte la tabla que describe el fichero y genera su SQL. No guarda nada: si algo no existe en el cubo, falla aquí. */
+    async buildFromSpec(project, x, row) {
+        const def = JSON.parse(JSON.stringify(x.definition)), reports = def.settings.epm_reports;
+        const old = row ? JSON.parse(row.DEFINICION_JSON || "{}") : {};
+        let models = {}, fecha = row ? row.MODELO_FECHA : "";
+        try { models = JSON.parse((old.settings || {}).epm_semanticModels || "{}"); } catch (e) { models = {}; }
+        const keep = {};
+        for (const id of Object.keys(reports)) {
+            const mn = reports[id].semanticModelName || x.cube || "";
+            if (!models[mn]) {
+                const cube = await this.cubeByName(project, mn);
+                models[mn] = await this.resolveModel(project, cube);
+                if (mn === (x.cube || def.cubo)) fecha = cube.fecha || "";
+            }
+            keep[mn] = models[mn];
+            this.checkSpecFields(x.name || x.id, reports[id].design || {}, models[mn]);
+        }
+        Object.keys(def.settings).forEach(k => { const v = def.settings[k]; if (v && typeof v === "object") def.settings[k] = JSON.stringify(v); });
+        def.settings.epm_semanticModels = JSON.stringify(keep);
+        const eng = this.createEngine(this.stateFromDefinition(def));
+        try {
+            await eng.ready;
+            const win = eng.frame.contentWindow;
+            await win.Office.onReady();
+            const gen = await win.DracoEngineApi.generateSql(Number(def.reportId));
+            if (!gen || !gen.sql) throw this.fail("NO_SQL", `«${x.name || x.id}»: no se ha podido generar su consulta.`);
+            const definition = await this.exportDefinition(win, eng.host);
+            if (def.kpi) definition.kpi = await win.DracoEngineApi.kpiParts();
+            return { definition, sql: gen.sql, cube: definition.cubo, modeloFecha: fecha };
+        } finally {
+            try { eng.frame.remove(); } catch (e) { /* nada */ }
+        }
+    },
+
+    /** Campos, jerarquías y medidas del diseño que no existen en el modelo (para decirlo antes de tocar nada). */
+    checkSpecFields(name, design, model) {
+        const up = (s) => String(s || "").toUpperCase(), bad = [];
+        const find = (type, n) => (model.fields || []).find(f => f.type === type && up(f.name) === up(n));
+        [].concat(design.rows || [], design.columns || [], design.filters || []).forEach(i => {
+            if (up(i.dimension) === "MEASURE") { if (!find("MEASURE", i.name)) bad.push(i.name); return; }
+            const d = find("DIMENSION", i.dimension);
+            if (!d || !((i.isHierarchy ? d.hierarchies : d.attributes) || []).some(a => up(a.name) === up(i.name))) bad.push(`${i.dimension}.${i.name}`);
+        });
+        if (bad.length) throw this.fail("INVALID", `«${name}»: no existe en el cubo ${Array.from(new Set(bad)).join(", ")}.`);
+    },
+
     async createFromSpec(project, defs, owner, validateOnly) {
         if (!Array.isArray(defs) || !defs.length) return {};
         const cubes = await this.cubes(project.PROYECTO_ID);
@@ -1720,6 +1827,10 @@ const DracoTables = {
                 case "dt.members": return await this.members(project, p.cube, p.dim, p.attr);
                 case "dt.varsFor": return await this.varsFor(project, p.refs || []);
                 case "dt.reports": return await this.reportsOf(project, p.ref);
+                case "dt.exportSpecs":    // definición de las Tablas Draco de una página (Exportar .draco)
+                    return await this.exportSpecs(project, p.spec || {});
+                case "dt.syncFromSpec":   // al importar: reemplaza las tablas cuya definición ha cambiado
+                    return await this.syncFromSpec(project, p.tables || [], p.scope || [], p.owner || null, !!p.validateOnly);
                 case "dt.createFromSpec":   // Tablas Draco definidas en el JSON de una página (p. ej. por un agente de IA)
                     return await this.createFromSpec(project, p.defs || [], p.owner || null, !!p.validateOnly);
                 case "dt.kpisFromSpec":     // KPIs definidos en el JSON de una página: sus piezas SQL (no se guarda nada)
