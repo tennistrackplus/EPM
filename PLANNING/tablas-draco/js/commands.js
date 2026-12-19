@@ -11070,6 +11070,14 @@ async function jsonTo3MatricesCore(context, json, reportIdOverride) {
     const colsFilter = sapAxis(colDict, totalDimCols, dracoCollapseState.cols.collapsed, flagsColumnas, planColumnas.fieldsReal)
         || filterAndCompactDracoAxis(colDict, totalDimCols, dracoCollapseState.cols.collapsed, flagsColumnas, { companion: planColumnas.companionReal, subtotalsOnTop: reportProps.subtotalsOnTop, hierarchyNodesOnTop: reportProps.hierarchyNodesOnTop });
 
+    // [Tablas Draco] miembros de cada fila y columna, para repartir en la planificación
+    if (window.DracoEngineApi && isPlanningReport_) {
+        await window.DracoEngineApi.recordPlanAxes(reportId, {
+            rows: { V: Array.from(rowsFilter.dict.values()), count: totalDimFilas, plan: planFilas, ind: rowsFilter.indicators, off: rowsOffRow, mc: measuresOnRowsAxis ? measureCount : 1 },
+            cols: { V: Array.from(colsFilter.dict.values()), count: totalDimCols, plan: planColumnas, ind: colsFilter.indicators, off: colsOffCol, mc: measuresOnColsAxis ? measureCount : 1 }
+        });
+    }
+
     console.log("jsonTo3Matrices diagnóstico:", {
         totalCampos, filas,
         RowCount: ReportState.RowCount, ColumnCount: ReportState.ColumnCount, MeasureCount: ReportState.MeasureCount,

@@ -874,8 +874,9 @@
 
     // Devuelve una promesa que se cumple cuando TODOS los manejadores (async) han terminado: así el anfitrión
     // sabe cuándo ha acabado de repintarse tras, p. ej., un clic en el +/- de una jerarquía.
-    window.__fireExcelEvent = function (type, r, c) {
-        const address = `Hoja1!${addressFor(r, c, r, c)}`;
+    // r2, c2 (opcionales): el evento es de un bloque de celdas, como al pegar en Excel.
+    window.__fireExcelEvent = function (type, r, c, r2, c2) {
+        const address = `Hoja1!${addressFor(r, c, r2 === undefined ? r : r2, c2 === undefined ? c : c2)}`;
         const args = { address, worksheetId: "Hoja1", source: "Draco" };
         // El clic en el +/- de una jerarquía se decide por la posición (offsetX, en puntos) dentro de la celda: aquí un
         // clic de usuario ya es "sobre la celda", así que se coloca en medio del icono con la propia estimación del addin.
