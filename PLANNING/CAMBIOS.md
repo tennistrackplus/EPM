@@ -3,6 +3,11 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Guardar planificación: un solo clic y registro de tiempos
+- **Corrección:** con una celda abierta, el primer clic en Guardar se perdía. Ahora aplica lo escrito y guarda; si el valor no es válido, avisa y no guarda.
+- **Registro:** cada guardado deja en la consola del navegador (F12) el tiempo de cada paso y de cada consulta. El último queda en `DracoTables.lastPlanLog`.
+- Cambia `informes-herramienta.html` y `js/draco-tables.js` (más versiones).
+
 ## Planificación en la tabla: totales editables, +10 y +15%
 - **Aspecto:** los nodos y totales ya no llevan el fondo azul de planificable (siguen siendo editables) y sus cifras y títulos van a la derecha. Si los cambios pendientes les afectan, llevan una línea turquesa debajo y su valor se recalcula al momento.
 - **Qué se puede escribir:** un número (sustituye), `+10` (suma), `+-10` (resta), `+15%` / `-15%` (sube o baja). `-10` es el valor −10.

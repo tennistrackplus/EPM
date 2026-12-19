@@ -1817,15 +1817,16 @@ function dtPlEdit(id,td){
   inp.type='text'; inp.className='dt-plin'; inp.value=cur;  inp.setAttribute('aria-label','Valor');
   td.textContent=''; td.appendChild(inp); inp.style.width=Math.max(60,w-8)+'px'; inp.focus(); inp.select();
   var done=false;
-  var finish=function(save,move){
-    if(done) return; done=true;
+  /* then: qu\u00E9 hacer cuando lo escrito ya est\u00E1 aplicado (no se llama si el valor no es v\u00E1lido) */
+  var finish=function(save,move,then){
+    if(done) return; done=true; if(st.edit===finish) st.edit=null;
     var v=inp.value.trim();
     if(save&&v!==cur){
       var w=dtPlAt(st.res.grid,k);
-      if(w&&(dtPlClosed(w.a.rows,w.y)>=0||dtPlClosed(w.a.cols,w.x)>=0)){ dtRender(id); dtPlOpen(id,k,function(q){ dtPlApply(id,q,v); dtRender(id); }); return; }   /* contra\u00EDdo: se despliega para repartir en su detalle */
-      dtPlApply(id,k,v);
+      if(w&&(dtPlClosed(w.a.rows,w.y)>=0||dtPlClosed(w.a.cols,w.x)>=0)){ dtRender(id); dtPlOpen(id,k,function(q){ var ok=dtPlApply(id,q,v); dtRender(id); if(ok&&then) then(); }); return; }   /* contra\u00EDdo: se despliega para repartir en su detalle */
+      if(!dtPlApply(id,k,v)) then=null;
     }
-    dtRender(id);
+    dtRender(id); if(then) return then();
     if(move){ var p=k.split('_'), r=+p[0], c=+p[1]; if(move==='down') r++; else if(move==='right') c++; else if(move==='left') c--; else if(move==='up') r--;
       var el=dtEl(id), nx=el&&el.querySelector('td.dt-pl[data-pl="'+r+'_'+c+'"]'); if(nx) dtPlEdit(id,nx); else { var same=el&&el.querySelector('td.dt-pl[data-pl="'+k+'"]'); if(same) same.focus(); } }
   };
@@ -1835,6 +1836,9 @@ function dtPlEdit(id,td){
     else if(ev.key==='Escape'){ ev.preventDefault(); finish(false); var el=dtEl(id), same=el&&el.querySelector('td.dt-pl[data-pl="'+k+'"]'); if(same) same.focus(); }
   });
   inp.addEventListener('blur',function(){ finish(true); });
+  /* con la celda abierta, Guardar y Descartar ya se pueden pulsar: aplican (o no) lo que se est\u00E1 escribiendo */
+  st.edit=finish;
+  inp.addEventListener('input',function(){ var el=dtEl(id); if(el) [].forEach.call(el.querySelectorAll('[data-dt-act="pl-save"],[data-dt-act="pl-discard"]'),function(x){ x.disabled=false; }); });
 }
 document.addEventListener('keydown',function(e){
   var td=e.target; if(EDIT||!td||!td.matches||!td.matches('td.dt-pl')) return;
@@ -1844,6 +1848,9 @@ document.addEventListener('keydown',function(e){
     var inp=td.querySelector('input'); if(inp&&e.key.length===1){ inp.value=e.key; }
   }
 });
+/* Pulsar Guardar o Descartar no le quita el foco a la celda abierta: al perderlo se redibujaba la tabla, el bot\u00F3n cambiaba
+   bajo el rat\u00F3n y ese primer clic se perd\u00EDa */
+document.addEventListener('mousedown',function(e){ if(e.target.closest&&e.target.closest('[data-dt-act="pl-save"],[data-dt-act="pl-discard"]')) e.preventDefault(); });
 function dtPlSave(id){
   var st=DTS[id], b=DTB[id]; if(!st||!b||st.saving) return;
   var keys=Object.keys(st.pend||{}); if(!keys.length) return;
@@ -1935,8 +1942,8 @@ document.addEventListener('click',function(e){
   var id=host.getAttribute('data-dt'), st=DTS[id], b=DTB[id]; if(!st||!b) return;
   var a=t.closest('[data-dt-act]');
   if(a){ var act=a.getAttribute('data-dt-act'); if(act==='retry'||act==='reload'){ dtLoad(id,true); dtRender(id); }
-    else if(act==='pl-save') dtPlSave(id);
-    else if(act==='pl-discard'){ st.pend={}; dtRender(id); }
+    else if(act==='pl-save'){ if(st.edit) st.edit(true,null,function(){ dtPlSave(id); }); else dtPlSave(id); }
+    else if(act==='pl-discard'){ if(st.edit) st.edit(false); st.pend={}; dtRender(id); }
     return; }
   var plc=t.closest('td.dt-pl'); if(plc&&!EDIT){ dtPlEdit(id,plc); return; }
   var td=t.closest('td[data-dt-r]'); if(!td||st.busy||st.status!=='ready') return;
