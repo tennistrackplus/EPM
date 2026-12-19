@@ -938,9 +938,43 @@ const DracoTables = {
         return out.sort((a, b) => a.label.localeCompare(b.label));
     },
 
-    /** Valores distintos de un atributo (lista del desplegable). Caché de 10 minutos por cubo/campo. */
-    async members(project, cubeName, dim, attr) {
-        const k = [project.PROYECTO_ID, cubeName, dim, attr].join("|").toUpperCase();
+    /**
+     * Atributo con el TEXTO de una dimensión, para los selectores que muestran id y texto. Por orden: el que dice el filtro,
+     * el del modelo semántico, el marcado como descriptivo en la dimensión de Planning y, si la dimensión solo tiene la
+     * clave y otro atributo, ese otro. null = no hay (se muestra el id).
+     */
+    async textAttrOf(project, f, attr, wanted) {
+        const up = (s) => String(s || "").toUpperCase();
+        const find = (n) => n && up(n) !== up(attr) ? (f.attributes || []).find(a => up(a.name) === up(n)) : null;
+        if (wanted) {
+            const w = find(wanted);
+            if (!w) throw this.fail("NO_FIELD", `El atributo de texto «${wanted}» no está en la dimensión «${f.name}».`);
+            return w.name;
+        }
+        const own = (f.attributes || []).find(a => up(a.name) === up(attr));
+        if (!own || !(own.isKey || up(attr) === up(f.name))) return null;      // el texto describe la clave, no otro atributo
+        const m = find(f.textAttribute);
+        if (m) return m.name;
+        try {
+            const rows = await Provider.runQuery(`SELECT TABLA, CAMPOS_JSON FROM ${Provider.qualifyControl("DIMENSIONES")} WHERE PROYECTO_ID = '${Provider.esc(project.PROYECTO_ID)}'`);
+            const last = (s) => up(s).replace(/`/g, "").split(".").pop();
+            for (const r of rows.filter(x => last(x.TABLA) === last(f.relTable))) {
+                const d = (JSON.parse(r.CAMPOS_JSON || "[]") || []).find(c => c && c.isDescription);
+                const a = d && find(Provider.toIdentifier(d.name));
+                if (a) return a.name;
+            }
+        } catch (e) { console.warn("DracoTables: no se pudo leer el atributo descriptivo de", f.name, e); }
+        const rest = (f.attributes || []).filter(a => a !== own && a.enabled !== false);
+        return rest.length === 1 ? rest[0].name : null;
+    },
+
+    /**
+     * Valores distintos de un atributo (lista del desplegable). Caché de 10 minutos por cubo/campo.
+     * Con text (true o { attr }) devuelve [{ v: id, t: texto }]; si no, la lista de ids.
+     */
+    async members(project, cubeName, dim, attr, text) {
+        const wanted = (text && text.attr) || "";
+        const k = [project.PROYECTO_ID, cubeName, dim, attr].join("|").toUpperCase() + (text ? "|T:" + wanted.toUpperCase() : "");
         const hit = this._membersCache[k];
         if (hit && Date.now() - hit.at < 600000) return hit.list;
         const model = await this.resolveModel(project, await this.cubeByName(project, cubeName));
@@ -952,8 +986,16 @@ const DracoTables = {
         const table = `\`${db}.${f.relDataset}.${f.relTable}\``;
         const col = /^[A-Za-z_][A-Za-z0-9_]*$/.test(a.name) ? a.name : null;
         if (!col) throw this.fail("BAD_INPUT", "Nombre de atributo no válido.");
-        const rows = await Provider.runQuery(`SELECT DISTINCT ${col} AS V FROM ${table} WHERE ${col} IS NOT NULL ORDER BY 1 LIMIT 5000`);
-        const list = rows.map(r => String(r.V ?? r.v ?? Object.values(r)[0]));
+        const tx = text ? await this.textAttrOf(project, f, a.name, wanted) : null;
+        let list;
+        if (tx && /^[A-Za-z_][A-Za-z0-9_]*$/.test(tx)) {
+            const rows = await Provider.runQuery(`SELECT ${col} AS V, MAX(${tx}) AS T FROM ${table} WHERE ${col} IS NOT NULL GROUP BY 1 ORDER BY 1 LIMIT 5000`);
+            list = rows.map(r => ({ v: String(r.V ?? r.v), t: String(r.T ?? r.t ?? "") }));
+        } else {
+            const rows = await Provider.runQuery(`SELECT DISTINCT ${col} AS V FROM ${table} WHERE ${col} IS NOT NULL ORDER BY 1 LIMIT 5000`);
+            list = rows.map(r => String(r.V ?? r.v ?? Object.values(r)[0]));
+            if (text) list = list.map(v => ({ v, t: "" }));
+        }
         this._membersCache[k] = { at: Date.now(), list };
         return list;
     },
@@ -1824,7 +1866,7 @@ const DracoTables = {
                 case "dt.variables": return await this.variables(project, p.ref);
                 case "dt.cubes": return (await this.cubes(project.PROYECTO_ID)).map(c => ({ name: c.name, kind: c.kind || "cube" }));
                 case "dt.fields": return await this.fields(project, p.cube);
-                case "dt.members": return await this.members(project, p.cube, p.dim, p.attr);
+                case "dt.members": return await this.members(project, p.cube, p.dim, p.attr, p.text ? { attr: p.textAttr || "" } : null);
                 case "dt.varsFor": return await this.varsFor(project, p.refs || []);
                 case "dt.reports": return await this.reportsOf(project, p.ref);
                 case "dt.exportSpecs":    // definición de las Tablas Draco de una página (Exportar .draco)
