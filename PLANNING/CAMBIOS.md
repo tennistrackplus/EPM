@@ -3,6 +3,14 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Exportar e importar el informe en .draco
+- **Exportar .draco** (nuevo): descarga el informe abierto, tal como está en pantalla, con el mismo JSON que se guarda en el proyecto.
+- **Importar .draco** (antes «Abrir archivo»): carga el fichero en el informe abierto. Sigue siendo el mismo informe y no se guarda hasta pulsar Guardar. Se usa el tema del fichero.
+- El fichero lleva en `dracoTables` la definición completa de las Tablas Draco del informe (sin el modelo semántico), para poder modificarla.
+- Al importar se compara cada tabla con la guardada. Si no ha cambiado, no se toca. Si ha cambiado, se reemplaza **en ese momento**, sin esperar a Guardar, con el mismo identificador. Si no existe, o ha cambiado y es de otro informe, se crea una nueva.
+- Antes de reemplazar se comprueban todas. Si algo falla en esa comprobación, no se modifica nada y se muestra el motivo.
+- Una tabla compartida (sin informe dueño) cambia en todos los informes que la usan.
+
 ## Guardar planificación: un solo clic y registro de tiempos
 - **Corrección:** con una celda abierta, el primer clic en Guardar se perdía. Ahora aplica lo escrito y guarda; si el valor no es válido, avisa y no guarda.
 - **Registro:** cada guardado deja en la consola del navegador (F12) el tiempo de cada paso y de cada consulta. El último queda en `DracoTables.lastPlanLog`.

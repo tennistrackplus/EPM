@@ -304,6 +304,7 @@ body.drop-on::after{content:"Suelta aqu\00ED el fichero .draco para abrir el cua
     </span>
     <button class="btn ghost small" id="btnOpen" title="Abrir un cuadro de mando (.draco, p. ej. el que genera el agente de IA) o una página HTML exportada con esta herramienta">Abrir</button>
     <input type="file" id="fileOpen" accept=".draco,.json,.txt,.html,.htm,text/html,application/json" hidden>
+    <button class="btn ghost small" id="btnDracoOut" title="Descargar el informe abierto, tal como está ahora, en un fichero .draco. Se puede modificar fuera y volver a cargar con «Importar .draco»">⭳ Exportar .draco</button>
     <button class="btn ghost small" id="btnBlank" title="Empezar una página vacía y construirla con el editor">Nueva en blanco</button>
     <button class="btn ghost small" id="btnExample">Cargar ejemplo</button>
     <span class="bar-sep"></span>
@@ -5215,6 +5216,7 @@ function renderFromText(text){
   catch(err){ baseReport={errors:['JSON no válido: '+err.message],warnings:[]}; showReport(); return false; }
   var res=validate(spec);
   if(res.errors.length){ baseReport=res; showReport(); return false; }
+  if(spec.dracoTables!==undefined){ if(HOSTED&&Array.isArray(spec.dracoTables)&&spec.dracoTables.length){ syncDracoTables(spec); return null; } delete spec.dracoTables; text=JSON.stringify(spec,null,2); }   /* null: se est\u00E1n comprobando */
   if((Array.isArray(spec.dracoNew)&&spec.dracoNew.length)||(Array.isArray(spec.dracoKpisNew)&&spec.dracoKpisNew.length)){ createDracoNew(spec); return null; }   /* null: se est\u00E1 creando */
   currentSpec=spec; runtimeNotes=null; slidesInfo=null; edSel=null; showEmpty(false); renderBrandReport(); closeModal('mdPaste'); closeAiPanel();
   loadPreview(); if(editOn){ edBase=JSON.stringify(currentSpec,null,2); edHist=[]; edRender(); } else if(!VIEWER&&editPref&&previewMode!=='slides'){ setEditMode(true); } layoutBars();
@@ -5235,6 +5237,26 @@ function dnBusy(title,msg,done,total){
   var pct=total?Math.round(100*done/total):0; o.querySelector('.dnb-bar').hidden=!total; o.querySelector('.dnb-bar i').style.width=pct+'%';
 }
 function dnBusyOff(){ var o=$('dnBusy'); if(o) o.hidden=true; }
+/* El fichero trae la definici\u00F3n de las Tablas Draco del informe (dracoTables, de \u00ABExportar .draco\u00BB): las que han cambiado se
+   reemplazan ya, sin esperar a Guardar. Antes se comprueba TODO (tambi\u00E9n las tablas nuevas): si algo est\u00E1 mal no se toca nada. */
+function syncDracoTables(spec){
+  var l=spec.dracoTables, nw=Array.isArray(spec.dracoNew)?spec.dracoNew:[], owner=hostOwner(), scope=hostScope(), title='Importando el informe';
+  dnBusy(title,'Comprobando las tablas\u2026',0,0);
+  dtCallLong('dt.syncFromSpec',{tables:l,scope:scope,owner:owner,validateOnly:true})
+  .then(function(){ return nw.length?dtCallLong('dt.createFromSpec',{defs:nw,owner:owner,validateOnly:true}):null; })
+  .then(function(){ dnBusy(title,'Actualizando las tablas que han cambiado\u2026',0,0); return dtCallLong('dt.syncFromSpec',{tables:l,scope:scope,owner:owner}); })
+  .then(function(r){
+    dnBusyOff(); r=r||{};
+    var ns=JSON.parse(JSON.stringify(spec)); delete ns.dracoTables; var txt=JSON.stringify(ns,null,2);
+    Object.keys(r.map||{}).forEach(function(k){ txt=txt.split(JSON.stringify(k)).join(JSON.stringify(String(r.map[k]))); });
+    $('specIn').value=txt; if(typeof DTV!=='undefined') DTV.list=null;
+    var ok=renderFromText(txt), a=(r.replaced||[]).length, c=(r.created||[]).length;
+    if(ok) setStatus('Informe importado. '+(a||c?(a?a+' tabla(s) Draco reemplazada(s)':'')+(a&&c?' y ':'')+(c?c+' creada(s)':'')+'.':'Las tablas Draco no han cambiado.'),8000);
+    else if(ok===false) openModal('mdPaste');
+  }).catch(function(err){
+    dnBusyOff(); baseReport={errors:[(err&&err.message)||'No se han podido comprobar las Tablas Draco del fichero.'],warnings:[]}; showReport(); openModal('mdPaste');
+  });
+}
 function createDracoNew(spec){
   var defs=Array.isArray(spec.dracoNew)?spec.dracoNew:[], kall=Array.isArray(spec.dracoKpisNew)?spec.dracoKpisNew:[];
   var kdefs=kall.filter(function(k){ return !k.calc; });          /* los calculados no necesitan a Draco */
@@ -6489,8 +6511,27 @@ $('aiDrop').addEventListener('keydown',function(e){ if(e.key==='Enter'||e.key===
    que pegarlo y pulsar «Generar página» (incluida la creaci\u00F3n de las Tablas Draco que defina). */
 var pendingDraco=null;
 function isDracoFile(name){ return /\.(draco|json|txt)$/i.test(name||''); }
+/* aviso antes de sustituir lo que hay abierto: con un informe guardado se dice cu\u00E1l, y que sigue siendo el mismo */
+function openWarn(name){
+  var rep=(HOSTED&&HREP)?HREP.nombre:'';
+  return rep?'Vas a importar \u00AB'+name+'\u00BB en el informe \u00AB'+rep+'\u00BB. Se sustituye todo su contenido, pero no se guarda hasta que pulses Guardar. Las Tablas Draco cuya definici\u00F3n haya cambiado s\u00ED se reemplazan ahora.'+(hostLastDirty?' Los cambios que tienes sin guardar se perder\u00E1n.':'')
+    :'Vas a abrir \u00AB'+name+'\u00BB. La p\u00E1gina actual se sustituir\u00E1: si quieres conservarla, exp\u00F3rtala antes.';
+}
+/* Exportar .draco: el mismo JSON que se guarda en el proyecto (con su tema), tal como est\u00E1 ahora en pantalla */
+$('btnDracoOut').addEventListener('click',function(){
+  if(!currentSpec){ setStatus('No hay ning\u00FAn informe que exportar.',3000); return; }
+  var n=(HOSTED&&HREP&&HREP.nombre)||(currentSpec.meta&&currentSpec.meta.title)||'informe';
+  n=String(n).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,60)||'informe';
+  var out=hostSpec(), go=function(){ saveBlob(n+'.draco',new Blob([JSON.stringify(out,null,2)],{type:'application/json'})); };
+  if(!HOSTED) return go();
+  /* con la definici\u00F3n de sus Tablas Draco (dracoTables), para poder modificarlas y volver a importarlas */
+  setStatus('Preparando el fichero\u2026');
+  dtCallLong('dt.exportSpecs',{spec:out}).then(function(l){ if(l&&l.length) out.dracoTables=l; go(); },function(e){ hostHandleErr(e,function(){ $('btnDracoOut').click(); }); });
+});
 function openDracoText(t,name){
   t=String(t||'').replace(/^\uFEFF/,'');
+  /* dentro de Draco, el tema del fichero manda (igual que al abrir un informe guardado) */
+  if(HOSTED){ try{ if(parseAgentJson(t).theme){ $('profSel').value='page'; setActive('page'); } }catch(e){} }
   $('specIn').value=t; closeAiPanel();
   /* directo al informe: la ventana de pegar solo se abre si hay errores que revisar */
   var r=renderFromText(t);
@@ -6506,12 +6547,12 @@ function openFile(f){
   r.onload=function(){
     var txt=String(r.result);
     if(isDracoFile(f.name)){
-      if(currentSpec){ pendingDraco={t:txt,name:f.name}; pendingOpen=null; $('cfMsg').textContent='Vas a abrir \u00AB'+f.name+'\u00BB. La p\u00E1gina actual se sustituir\u00E1: si quieres conservarla, exp\u00F3rtala antes.'; openModal('mdConfirm'); }
+      if(currentSpec){ pendingDraco={t:txt,name:f.name}; pendingOpen=null; $('cfMsg').textContent=openWarn(f.name); openModal('mdConfirm'); }
       else openDracoText(txt,f.name);
       return;
     }
     var res=specFromHtml(txt); if(res.err){ setStatus(res.err,7000); return; }
-    if(currentSpec){ pendingOpen=res.spec; pendingDraco=null; $('cfMsg').textContent='Vas a abrir \u00AB'+f.name+'\u00BB. La p\u00E1gina actual se sustituir\u00E1: si quieres conservarla, exp\u00F3rtala antes.'; openModal('mdConfirm'); }
+    if(currentSpec){ pendingOpen=res.spec; pendingDraco=null; $('cfMsg').textContent=openWarn(f.name); openModal('mdConfirm'); }
     else loadOpened(res.spec);
   };
   r.readAsText(f,'utf-8');
@@ -8267,7 +8308,7 @@ async function hostDelete(id){
   catch(e){ closeModal('mdHOpen'); hostHandleErr(e,function(){ hostDelete(id); }); }
 }
 if(HOSTED){
-  $('hostGrp').hidden=false; $('btnOpen').textContent='Abrir archivo';
+  $('hostGrp').hidden=false; $('btnOpen').textContent='\u2B71 Importar .draco'; $('btnOpen').title='Cargar un fichero .draco (o una p\u00E1gina HTML exportada) en el informe abierto. No se guarda hasta pulsar Guardar';
   $('btnHSave').addEventListener('click',hostQuickSave);
   $('btnHSaveAs').addEventListener('click',function(){ if(currentSpec) hostOpenSave(true); });
   $('btnHOpen').addEventListener('click',hostOpenList);
