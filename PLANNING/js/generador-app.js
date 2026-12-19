@@ -138,7 +138,7 @@ const GeneradorApp = {
         if (this.pendingInformeId) { qs.set("informe_id", this.pendingInformeId); this.pendingInformeId = null; }
         document.getElementById("toolEmpty").hidden = true;
         frame.hidden = false;
-        qs.set("v", "20261219k");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
+        qs.set("v", "20261219m");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
         frame.src = "informes-herramienta.html?" + qs.toString();
     },
 
@@ -242,6 +242,7 @@ const GeneradorApp = {
             case "dt.createFromSpec":   // crea las Tablas Draco que trae definidas el JSON de la página (agente de IA)
             case "dt.kpisFromSpec":     // calcula las piezas de los KPIs que trae definidos el JSON de la página
             case "dt.kpis":
+            case "dt.tree":             // árbol de una dimensión (filtro «Jerarquía»)
             case "dt.members":
                 return DracoTables.handle(this.currentProject, op, p);      // el editor configura un «Selector de variable»
             case "dt.list":

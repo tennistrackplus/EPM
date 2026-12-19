@@ -769,6 +769,7 @@ const DracoTables = {
      */
     /** Join y condición de un filtro de la barra sobre un KPI (alias fijo por dimensión: xf_<DIM>). */
     kpiFilterSql(f) {
+        if (f.att.fact) { const c = this.kpiValueSql("f." + f.att.name, f.value, f.att.dataType); return c ? { join: null, cond: c } : null; }
         const db = f.fld.relProject || BQ.getGcpProject();
         const table = `\`${db}.${f.fld.relDataset}.${f.fld.relTable}\``;
         const key = (f.fld.attributes || []).find(a => a.isKey) || (f.fld.attributes || [])[0];
@@ -780,6 +781,34 @@ const DracoTables = {
         const vals = Array.isArray(f.value) ? f.value : [f.value];
         const cond = vals.length === 1 ? `${alias}.${f.att.name} = ${lit(vals[0])}` : `${alias}.${f.att.name} IN (${vals.map(lit).join(", ")})`;
         return { join: `LEFT JOIN ${table} ${alias} ON f.${f.fld.name} = ${alias}.${key.name}`, cond };
+    },
+
+    /** columna = valor (o IN); null si el nombre no es válido. */
+    kpiValueSql(col, value, type) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/.test(col)) return null;
+        const num = /INT|NUMERIC|FLOAT|DECIMAL|NUMBER|DOUBLE/i.test(type || "");
+        const lit = (v) => (num && /^-?\d+(\.\d+)?$/.test(String(v).trim())) ? String(v).trim() : "'" + this.resolveKpiVars("'$V$'", { V: String(v) }).slice(1, -1) + "'";
+        const vals = (Array.isArray(value) ? value : [value]).map(lit);
+        return vals.length === 1 ? `${col} = ${vals[0]}` : `${col} IN (${vals.join(", ")})`;
+    },
+
+    /**
+     * Condiciones de un KPI cambiando la que tiene sobre un campo por otro valor. Trabaja con las piezas del KPI, así que
+     * sirve aunque su modelo no sea un cubo del proyecto. null = el KPI no filtra por ese campo (va como filtro normal).
+     */
+    kpiOverride(parts, conds, f) {
+        const D = String(f.dim || "").toUpperCase(), A = String(f.attr || "").toUpperCase();
+        if (f.value === undefined || f.value === null || f.value === "") return null;
+        let alias = null;
+        const re = /JOIN\s+`[^`]+`\s+(\w+)\s+ON\s+f\.(\w+)\s*=\s*\1\.\w+/gi;
+        for (let m; (m = re.exec(String(parts.joins || "")));) if (m[2].toUpperCase() === D) alias = m[1];
+        const mine = ((alias ? [alias + "." + A] : []).concat(D === A ? ["f." + A] : [])).map(x => x.toUpperCase());
+        const refs = (c) => (String(c).replace(/'(?:[^'\\]|\\.)*'/g, "''").match(/\b(?:f|d\d+)\.[A-Za-z_]\w*/gi) || []);
+        const hit = (c) => { const r = refs(c); return r.length > 0 && r.every(x => mine.indexOf(x.toUpperCase()) >= 0); };
+        const old = conds.filter(hit);
+        if (!old.length) return null;
+        const c = this.kpiValueSql(refs(old[0])[0], f.value, /'/.test(old[0]) ? "STRING" : "NUMERIC");
+        return c ? conds.filter(x => !hit(x)).concat(c) : null;
     },
 
     KPI_EXC_AGGS: ["MIN", "MAX", "AVG", "SUM", "COUNT"],
@@ -803,8 +832,14 @@ const DracoTables = {
             catch (e) { out.errors[k.id] = "El KPI " + e.message + "."; continue; }
             // filtros de la barra aplicados directamente a este KPI (validados contra el modelo de su cubo)
             const extraJoins = [];
-            const fl = await this.validRuntimeFilters(project, k.cubo, (filtersByKpi || {})[k.id]);
-            fl.forEach(f => { const x = this.kpiFilterSql(f); if (x) { extraJoins.push(x.join); conds.push(x.cond); } });
+            // los de un interruptor SUSTITUYEN la condición que el KPI ya tenga sobre ese campo (p. ej. su escenario fijo)
+            const rest = [];
+            ((filtersByKpi || {})[k.id] || []).forEach(f => {
+                const r = f && f.over ? this.kpiOverride(parts, conds, f) : null;
+                if (r) conds = r; else rest.push(f);
+            });
+            const fl = await this.validRuntimeFilters(project, k.cubo, rest);
+            fl.forEach(f => { const x = this.kpiFilterSql(f); if (x) { if (x.join) extraJoins.push(x.join); conds.push(x.cond); } });
             // Agregación de excepción: la pone el diseñador en las piezas del KPI (Opciones de campo de la medida)
             // como { agg, cols: [columnas de referencia], joins: [JOIN que faltan] }; sin ella, nada cambia.
             const pe = parts.exc;
@@ -926,12 +961,18 @@ const DracoTables = {
         return cube;
     },
 
+    /** Atributos de una dimensión; si es una columna suelta de la tabla de hechos (sin tabla propia), ella misma. */
+    attrsOf(f) {
+        const l = (f && f.attributes) || [];
+        return l.length ? l : [{ name: f.name, alias: f.alias || f.name, dataType: f.dataType || "STRING", isKey: true, enabled: true, fact: true }];
+    },
+
     /** Campos (dimensión · atributo) de un cubo, con los nombres que usan las Tablas Draco (y sus variables). */
     async fields(project, cubeName) {
         const model = await this.resolveModel(project, await this.cubeByName(project, cubeName));
         const out = [];
         (model.fields || []).filter(f => f.type === "DIMENSION" && f.enabled !== false).forEach(f => {
-            (f.attributes || []).filter(a => a.enabled !== false).forEach(a => out.push({
+            this.attrsOf(f).filter(a => a.enabled !== false).forEach(a => out.push({
                 dim: f.name, attr: a.name, label: String(f.name).toLowerCase() + " · " + String(a.alias || a.name).toLowerCase()
             }));
         });
@@ -980,10 +1021,10 @@ const DracoTables = {
         const model = await this.resolveModel(project, await this.cubeByName(project, cubeName));
         const f = (model.fields || []).find(x => x.type === "DIMENSION" && String(x.name).toUpperCase() === String(dim).toUpperCase());
         if (!f) throw this.fail("NO_FIELD", `La dimensión «${dim}» no está en el cubo «${cubeName}».`);
-        const a = (f.attributes || []).find(x => String(x.name).toUpperCase() === String(attr).toUpperCase());
+        const a = this.attrsOf(f).find(x => String(x.name).toUpperCase() === String(attr).toUpperCase());
         if (!a) throw this.fail("NO_FIELD", `El atributo «${attr}» no está en la dimensión «${dim}».`);
-        const db = f.relProject || BQ.getGcpProject();
-        const table = `\`${db}.${f.relDataset}.${f.relTable}\``;
+        const src = a.fact ? (model.fact || {}) : { project: f.relProject, dataset: f.relDataset, table: f.relTable };
+        const table = `\`${src.project || BQ.getGcpProject()}.${src.dataset}.${src.table}\``;
         const col = /^[A-Za-z_][A-Za-z0-9_]*$/.test(a.name) ? a.name : null;
         if (!col) throw this.fail("BAD_INPUT", "Nombre de atributo no válido.");
         const tx = text ? await this.textAttrOf(project, f, a.name, wanted) : null;
@@ -998,6 +1039,53 @@ const DracoTables = {
         }
         this._membersCache[k] = { at: Date.now(), list };
         return list;
+    },
+
+    /**
+     * Árbol de una dimensión para el filtro «Jerarquía»: { leaf, hier, hiers, levels, rows: [[clave, texto, nivel1, ...]] }.
+     * hier vacío = la primera jerarquía de la dimensión; si no tiene, sus atributos NIVEL_1, NIVEL_2...; si tampoco, la lista.
+     */
+    async tree(project, cubeName, dim, hier, text) {
+        const wanted = (text && text.attr) || "";
+        const k = "TREE|" + [project.PROYECTO_ID, cubeName, dim, hier || "", text ? "T:" + wanted : ""].join("|").toUpperCase();
+        const hit = this._membersCache[k];
+        if (hit && Date.now() - hit.at < 600000) return hit.list;
+        const up = (s) => String(s || "").toUpperCase(), ok = (s) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(String(s || ""));
+        const model = await this.resolveModel(project, await this.cubeByName(project, cubeName));
+        const f = (model.fields || []).find(x => x.type === "DIMENSION" && up(x.name) === up(dim));
+        if (!f) throw this.fail("NO_FIELD", `La dimensión «${dim}» no está en el cubo «${cubeName}».`);
+        const attrs = this.attrsOf(f), key = attrs.find(a => a.isKey) || attrs[0], hs = f.hierarchies || [];
+        const h = hier ? hs.find(x => up(x.name) === up(hier)) : hs[0];
+        if (hier && !h) throw this.fail("NO_FIELD", `La jerarquía «${hier}» no está en la dimensión «${dim}».`);
+        let levels = h ? (h.levels || []).map(l => l.attribute)
+            : attrs.map(a => a.name).filter(n => /^NIVEL_?\d+$/i.test(n)).sort((a, b) => a.replace(/\D/g, "") - b.replace(/\D/g, ""));
+        levels = levels.filter(n => up(n) !== up(key.name) && ok(n));
+        const src = key.fact ? (model.fact || {}) : { project: f.relProject, dataset: f.relDataset, table: f.relTable };
+        if (!ok(key.name)) throw this.fail("BAD_INPUT", "Nombre de atributo no válido.");
+        const tx = text ? await this.textAttrOf(project, f, key.name, wanted) : null;
+        const sel = [`${key.name} AS K`, (ok(tx) ? `MAX(${tx})` : "CAST(NULL AS STRING)") + " AS T"].concat(levels.map((n, i) => `${n} AS L${i}`));
+        const by = [key.name].concat(levels);
+        const rows = await Provider.runQuery(`SELECT ${sel.join(", ")} FROM \`${src.project || BQ.getGcpProject()}.${src.dataset}.${src.table}\` WHERE ${key.name} IS NOT NULL GROUP BY ${by.join(", ")} ORDER BY ${levels.concat(key.name).join(", ")} LIMIT 20000`);
+        const none = (h && h.emptyValue) || "-";
+        const val = (r, c) => { const v = r[c] ?? r[c.toLowerCase()]; return v === null || v === undefined ? "" : String(v); };
+        const list = {
+            leaf: key.name, hier: h ? h.name : "", hiers: hs.map(x => x.name), levels,
+            rows: rows.map(r => [val(r, "K"), val(r, "T")].concat(levels.map((n, i) => { const v = val(r, "L" + i); return v === none ? "" : v; })))
+        };
+        this._membersCache[k] = { at: Date.now(), list };
+        return list;
+    },
+
+    /** Filtro de jerarquía: un nodo elegido se convierte en la lista de miembros que tiene debajo. */
+    async treeFilter(project, cubeName, f) {
+        const t = await this.tree(project, cubeName, f.dim, f.tree.hier || "", null);
+        const up = (s) => String(s || "").toUpperCase();
+        const out = { dim: f.dim, attr: t.leaf, rep: f.rep || null, over: f.over };
+        if (up(f.attr) === up(t.leaf)) return Object.assign(out, { value: f.value });
+        const i = t.levels.findIndex(n => up(n) === up(f.attr));
+        const value = i < 0 ? [] : Array.from(new Set(t.rows.filter(r => r[i + 2] === String(f.value)).map(r => r[0])));
+        if (!value.length) throw this.fail("NO_MEMBERS", `«${f.value}» no tiene ningún miembro en la jerarquía.`);      // nunca «sin filtrar»
+        return Object.assign(out, { value });
     },
 
     /**
@@ -1087,11 +1175,25 @@ const DracoTables = {
      * Con id, rk y ck (informe y miembros de la fila y la columna) la celda se localiza por sus miembros y no por su
      * posición, y solo se admite si es de detalle: un total o un nodo se grabaría como un miembro que no existe.
      */
-    async planSave(project, id, cells, opts) {
+    // Aviso de «ya está grabado», antes de releer la tabla: la página lo espera (dt.planSaved) para pedir los KPIs a la vez
+    // que la tabla y no después. tk = identificador del guardado, que pone la página en las dos peticiones.
+    _planSaved: new Map(),
+    planSavedOf(tk) {
+        let d = this._planSaved.get(tk);
+        if (!d) {
+            d = {}; d.promise = new Promise(res => { d.resolve = res; });
+            this._planSaved.set(tk, d);
+            setTimeout(() => { d.resolve(false); this._planSaved.delete(tk); }, 180000);
+        }
+        return d;
+    },
+
+    async planSave(project, id, cells, opts, tk) {
         const log = this.planLog(cells);
+        log.saved = (ok) => { if (tk) this.planSavedOf(String(tk)).resolve(ok); };
         try { return await this.planSaveSteps(project, id, cells, opts, log); }
         catch (err) { log.error = (err && err.message) || String(err); throw err; }
-        finally { log.end(); }
+        finally { log.saved(false); log.end(); }      // si ya se avisó de que está grabado, esto no hace nada
     },
 
     /**
@@ -1210,6 +1312,7 @@ const DracoTables = {
         });
         eng.chain = job.catch(() => {});
         const out = await job;
+        if (out.saved) log.saved(true);
         const fresh = await log.step("5. Volver a consultar la tabla", () => this.runOnce(project, id, undefined, opts));   // se ve ya lo guardado
         return Object.assign({}, fresh, out);
     },
@@ -1692,9 +1795,11 @@ const DracoTables = {
             if (eng) eng.model = model;
         }
         const out = [];
-        list.forEach(f => {
+        const plain = [];
+        for (const f of list) plain.push(f.tree ? await this.treeFilter(project, cubeName, f) : f);
+        plain.forEach(f => {
             const fld = (model.fields || []).find(x => x.type === "DIMENSION" && String(x.name).toUpperCase() === String(f.dim).toUpperCase());
-            const att = fld && (fld.attributes || []).find(a => String(a.name).toUpperCase() === String(f.attr).toUpperCase());
+            const att = fld && this.attrsOf(fld).find(a => String(a.name).toUpperCase() === String(f.attr).toUpperCase());
             if (fld && att) {
                 const v = vals(f);
                 out.push({ dim: fld.name, attr: att.name, value: Array.isArray(f.value) ? v : v[0], rep: f.rep || null, fld, att });
@@ -1867,6 +1972,7 @@ const DracoTables = {
                 case "dt.cubes": return (await this.cubes(project.PROYECTO_ID)).map(c => ({ name: c.name, kind: c.kind || "cube" }));
                 case "dt.fields": return await this.fields(project, p.cube);
                 case "dt.members": return await this.members(project, p.cube, p.dim, p.attr, p.text ? { attr: p.textAttr || "" } : null);
+                case "dt.tree": return await this.tree(project, p.cube, p.dim, p.hier || "", p.text ? { attr: p.textAttr || "" } : null);
                 case "dt.varsFor": return await this.varsFor(project, p.refs || []);
                 case "dt.reports": return await this.reportsOf(project, p.ref);
                 case "dt.exportSpecs":    // definición de las Tablas Draco de una página (Exportar .draco)
@@ -1878,7 +1984,9 @@ const DracoTables = {
                 case "dt.kpisFromSpec":     // KPIs definidos en el JSON de una página: sus piezas SQL (no se guarda nada)
                     return await this.kpisFromSpec(project, p.kpis || [], !!p.validateOnly);
                 case "dt.planSave":   // planificación: guarda los valores tecleados en la tabla del informe
-                    return await this.planSave(project, p.ref, p.cells || [], { variables: p.variables || {}, filters: p.filters || [], axis: p.axis || null });
+                    return await this.planSave(project, p.ref, p.cells || [], { variables: p.variables || {}, filters: p.filters || [], axis: p.axis || null }, p.tk || null);
+                case "dt.planSaved":  // espera a que ese guardado esté grabado (false = no se ha grabado nada)
+                    return await this.planSavedOf(String(p.tk || "")).promise;
                 case "dt.kpis":
                     // KPIs del informe (con sus piezas, los añade la herramienta); si no vienen, el formato antiguo por id
                     return Array.isArray(p.kpis) ? await this.kpisInline(project, p.kpis, p.variables || null, p.filters || null)
