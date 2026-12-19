@@ -3,6 +3,13 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Menú: logo por URL, opciones enlazadas a secciones y estilo «Claro amplio»
+- **Corrección:** el panel del Menú editaba `nav.items`, una lista que la página no pintaba, y por eso no salían las opciones del `.draco` (`nav.links`). Ahora panel y página usan `nav.links`. Si un informe solo tenía `nav.items`, pasan a `nav.links` al editarlo.
+- **Logo:** el campo Icono pasa a ser **Logo (URL de la imagen)** (`nav.logo`, https o `data:image`). Si la imagen no carga se ve la marca de siempre. `nav.name:false` oculta el nombre junto al logo. Con la marca «Empresa · Aplicación», el logo sustituye a la empresa.
+- **Opciones:** nombre, «Lleva a la sección», subir, bajar, quitar y añadir. «Sin enlace» deja la opción como texto. Al borrar una sección, las opciones que llevaban a ella quedan sin enlace. Si varias llevan a la misma sección, solo se marca una.
+- **Estilo del perfil, valores nuevos:** `nav:"wide"`, `hero:"compact"`, `kpi:"soft"`, `tabs:"line"` y `titles:"brand"`. Los perfiles con `nav:"black"` ya se pueden importar.
+- Cambia `informes-herramienta.html` (más versiones en `generador.html`, `visor.html`, `generador-app.js`, `visor-app.js`).
+
 ## Marca Orange
 Nuevo perfil de marca **Orange** (corporativo.orange.es): menú negro con enlaces blancos en negrita, naranja #FF7900 como único color de marca, fondo blanco, textos en negro, Helvetica y esquinas rectas. Para el menú negro se añade la opción de estilo `nav:"black"`. Cambia solo `informes-herramienta.html`.
 
