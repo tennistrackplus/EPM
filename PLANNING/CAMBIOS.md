@@ -6,6 +6,8 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 ## Guardar planificación: un solo clic y registro de tiempos
 - **Corrección:** con una celda abierta, el primer clic en Guardar se perdía. Ahora aplica lo escrito y guarda; si el valor no es válido, avisa y no guarda.
 - **Registro:** cada guardado deja en la consola del navegador (F12) el tiempo de cada paso y de cada consulta. El último queda en `DracoTables.lastPlanLog`.
+- **Más rápido:** guardar hace 2 consultas (grabar y volver a consultar). La definición de la tabla y su modelo se leen al entrar o al recargar, no en cada ejecución. Antes de grabar no se vuelve a consultar el informe: se usa lo que se está viendo, salvo que el guardado anterior fallara o se quedara sin respuesta, o que la tabla se haya ejecutado con otros filtros.
+- **Supuesto:** nadie más modifica esas celdas a la vez. Si ocurriera, se sumarían los dos cambios.
 - Cambia `informes-herramienta.html` y `js/draco-tables.js` (más versiones).
 
 ## Planificación en la tabla: totales editables, +10 y +15%
