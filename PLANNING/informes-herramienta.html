@@ -1559,7 +1559,7 @@ function dtGridHtml(g,theme,opt){
   var hdrRows=0, numCol={}, hasInd=false;
   for(k in g.cells){ if(g.cells[k]&&g.cells[k].ind>0){ hasInd=true; break; } }
   if(theme||opt.hAl||opt.dAl){
-    for(i=0;i<g.rows;i++){ var dataRow=false; for(j=0;j<g.cols;j++){ var oo=g.cells[i+'_'+j]; if(oo&&!oo.bg&&isNum(oo)){ dataRow=true; numCol[j]=1; } } if(!dataRow&&!Object.keys(numCol).length) hdrRows=i+1; }
+    for(i=0;i<g.rows;i++){ var dataRow=false; for(j=0;j<g.cols;j++){ var oo=g.cells[i+'_'+j]; if(oo&&oo.pl) numCol[j]=1; if(oo&&(!oo.bg||oo.pl)&&(isNum(oo)||oo.pl)){ dataRow=true; numCol[j]=1; } } if(!dataRow&&!Object.keys(numCol).length) hdrRows=i+1; }
   }
   (g.merges||[]).forEach(function(m){ anc[m.r+'_'+m.c]=m; for(var r=m.r;r<m.r+(m.rowSpan||1);r++) for(var c=m.c;c<m.c+(m.colSpan||1);c++) if(r!==m.r||c!==m.c) cov[r+'_'+c]=1; });
   /* ESTILO CUADR\u00CDCULA (opt.grid): l\u00EDneas finas, celdas combinadas en las dimensiones exteriores, separador grueso
@@ -1568,7 +1568,7 @@ function dtGridHtml(g,theme,opt){
   var GL=null;
   if(opt.grid&&theme){
     var hR=-1, nL=-1, tx=function(r,c){ var o=g.cells[r+'_'+c]; return o?String(o.t!=null?o.t:(o.v==null?'':o.v)).trim():''; };
-    for(k in g.cells){ var od0=g.cells[k]; if(!od0||od0.bg) continue; if(od0.v==null&&od0.t==null&&!od0.nf&&!od0.pl) continue;
+    for(k in g.cells){ var od0=g.cells[k]; if(!od0||(od0.bg&&!od0.pl)) continue; if(od0.v==null&&od0.t==null&&!od0.nf&&!od0.pl) continue;
       var rc0=k.split('_'); if(hR<0||+rc0[0]<hR) hR=+rc0[0]; if(nL<0||+rc0[1]<nL) nL=+rc0[1]; }
     GL={vb:{},hb:{},totc:{}};
     if(hR>0&&nL>0){
@@ -1630,13 +1630,13 @@ function dtGridHtml(g,theme,opt){
     for(j=0;j<g.cols;j++){
       k=i+'_'+j; if(cov[k]) continue;
       var o=g.cells[k]||{}, m=anc[k], txt=(o.t!=null)?o.t:(o.v==null?'':String(o.v)), cls=[], st=[];
-      if(theme){ if(i<hdrRows) cls.push('dt-ch'); else if(o.bg) cls.push('dt-rh'); }
+      if(theme){ if(i<hdrRows) cls.push('dt-ch'); else if(o.bg&&!o.pl) cls.push('dt-rh'); }
       else if(o.bg) cls.push(dtLum(o.bg)<0.935?'dt-h1':'dt-h2');
       if(o.b) cls.push('dt-b'); if(o.i) cls.push('dt-i'); if(o.u) cls.push('dt-u');
       var num=(o.t!=null)||/^-?\d+(\.\d+)?$/.test(txt), al=o.al||((num&&!o.bg)?'right':'left');
-      if(theme){ if(i<hdrRows) al=numCol[j]?'right':'left'; else if(!o.bg&&isNum(o)) al='right'; }
+      if(theme){ if(i<hdrRows) al=numCol[j]?'right':'left'; else if((!o.bg&&isNum(o))||o.pl) al='right'; }
       /* alineaci\u00F3n elegida en el dise\u00F1o: cabeceras de columna y datos (las etiquetas de fila no, por las sangr\u00EDas) */
-      if(i<hdrRows){ if(opt.hAl) al=opt.hAl; } else if(!o.bg&&opt.dAl) al=opt.dAl;
+      if(i<hdrRows){ if(opt.hAl) al=opt.hAl; } else if((!o.bg||o.pl)&&opt.dAl) al=opt.dAl;
       if(GL&&m&&(m.colSpan||1)>1&&!opt.hAl) al='center';   /* cuadr\u00EDcula: cabecera combinada, centrada */
       st.push('text-align:'+(al==='center'?'center':(al==='right'?'right':'left')));
       if(o.ind) st.push('padding-left:'+(10+o.ind*16)+'px');
@@ -1644,7 +1644,10 @@ function dtGridHtml(g,theme,opt){
       if(o.bar){ st.push(o.bar); if(o.only) st.push('color:transparent'); }
       if(o.bd&&!theme){ if(o.bd.t) st.push('border-top:1px solid var(--line)'); if(o.bd.r) st.push('border-right:1px solid var(--line)'); if(o.bd.b) st.push('border-bottom:1px solid var(--line)'); if(o.bd.l) st.push('border-left:1px solid var(--line)'); }
       /* planificaci\u00F3n: celda editable y, si se ha tecleado, su valor pendiente de guardar */
-      var plk=null; if(o.pl&&opt.plan){ plk=i+'_'+j; cls.push('dt-pl'); if(opt.pend&&Object.prototype.hasOwnProperty.call(opt.pend,plk)){ cls.push('dt-mod'); txt=opt.pend[plk]; st.push('text-align:right'); } }
+      var plk=null; if(o.pl&&opt.plan){ plk=i+'_'+j; cls.push('dt-pl'); 
+        if(opt.pend&&Object.prototype.hasOwnProperty.call(opt.pend,plk)){ cls.push('dt-mod'); txt=dtPlFmt(opt.pend[plk],o.nf); st.push('text-align:right'); }
+        /* total o nodo: sin el fondo de planificable; se puede escribir y se reparte. Su valor incluye los cambios pendientes */
+        if(dtPlIsAgg(g,plk)){ cls.push('dt-agg'); if(opt.agg&&opt.agg[plk]!==undefined){ cls.push('dt-aggm'); txt=dtPlFmt(Math.round(((dtPlNum(o.v)||0)+opt.agg[plk])*1e6)/1e6,o.nf); } } }
       var tg=/^[\u25B8\u25BE] /.test(txt); if(tg) cls.push('dt-tg');
       var chev='';
       if(GL){
@@ -1653,7 +1656,7 @@ function dtGridHtml(g,theme,opt){
       }
       /* icono de formato condicional (sem\u00E1foro / se\u00F1ales): a la izquierda de la celda, como en Excel */
       var icH=(o.ic?dxIcon(o.ic):'')+chev, txtH=(o.ic&&o.ic.only)?'':esc(txt);
-      h+='<td'+(cls.length?' class="'+cls.join(' ')+'"':'')+(plk?' data-pl="'+plk+'" tabindex="0" title="Escribe un valor (Intro para confirmar, Esc para cancelar)"':'')+(fixw&&txtH?' title="'+txtH+'"':'')+(m?' rowspan="'+(m.rowSpan||1)+'" colspan="'+(m.colSpan||1)+'"':'')+(tg?' data-dt-r="'+i+'" data-dt-c="'+j+'" title="Expandir o contraer"':'')+' style="'+st.join(';')+'">'+icH+txtH+'</td>';
+      h+='<td'+(cls.length?' class="'+cls.join(' ')+'"':'')+(plk?' data-pl="'+plk+'" tabindex="0" title="'+(cls.indexOf('dt-agg')>-1?'Lo que escribas se reparte entre su detalle. ':'')+'Escribe un valor, +10 para sumar o +15% para subir un porcentaje (Intro confirma, Esc cancela)"':'')+(fixw&&txtH?' title="'+txtH+'"':'')+(m?' rowspan="'+(m.rowSpan||1)+'" colspan="'+(m.colSpan||1)+'"':'')+(tg?' data-dt-r="'+i+'" data-dt-c="'+j+'" title="Expandir o contraer"':'')+' style="'+st.join(';')+'">'+icH+txtH+'</td>';
     }
     h+='</tr>';
   }
@@ -1661,20 +1664,167 @@ function dtGridHtml(g,theme,opt){
 }
 /* ---------- Planificaci\u00F3n en las Tablas Draco ----------
    Las celdas de valores de un informe de planificaci\u00F3n (marcadas por el anfitri\u00F3n: pl) se editan aqu\u00ED; lo tecleado
-   queda pendiente (st.pend, por celda de la foto) hasta \u00ABGuardar\u00BB, que lo env\u00EDa a Draco (dt.planSave): all\u00ED se escribe
-   en el motor como en Excel y se graba con la misma l\u00F3gica que el bot\u00F3n \u00ABGuardar planificaci\u00F3n\u00BB del add-in. */
-function dtPlOrig(st,k){ var o=st&&st.res&&st.res.grid&&st.res.grid.cells[k]; return o?String(o.t!=null?o.t:(o.v==null?'':o.v)).trim():''; }
+   queda pendiente hasta \u00ABGuardar\u00BB, que lo env\u00EDa a Draco (dt.planSave): all\u00ED se escribe en el motor como en Excel y se
+   graba con la misma l\u00F3gica que el bot\u00F3n \u00ABGuardar planificaci\u00F3n\u00BB del add-in.
+   st.pend = { "fila_columna": n\u00FAmero o '' }, SOLO celdas de detalle. Lo que se escribe en un total o en un nodo se reparte
+   entre su detalle, y los totales se recalculan al pintar con la suma de las diferencias (dtPlAgg).
+   \u00C1rbol de filas y columnas: grid.ax (ver planTrees en draco-tables.js). */
+function dtPlNum(v){ if(v===''||v==null) return null; var n=Number(v); return isFinite(n)?n:null; }
+/* N\u00FAmero con el formato de Excel de la celda (igual que DracoTables.formatValue) */
+function dtPlFmt(v,nf){
+  if(v==null||v==='') return ''; var n=Number(v);
+  var lit=String(nf&&nf!=='General'&&nf!=='@'?nf:'#,##0.00').split(';')[0].replace(/"([^"]*)"/g,'$1').replace(/\\(.)/g,'$1').replace(/_./g,' ').replace(/\*./g,'');
+  var m=lit.match(/^([^#0?,.%]*)([#0?,.]*%?[#0?,.]*)(.*)$/), core=m?m[2]:lit, pct=core.indexOf('%')>=0, dot=core.indexOf('.');
+  if(pct) n*=100;
+  var dec=dot>=0?(core.slice(dot+1).match(/[0#?]/g)||[]).length:0, p=Math.abs(n).toFixed(dec).split('.');
+  if(core.slice(0,dot>=0?dot:undefined).indexOf(',')>=0) p[0]=p[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+  return (n<0&&/[1-9]/.test(p.join(''))?'-':'')+(m?m[1]:'')+p[0]+(p[1]?','+p[1]:'')+(pct?'%':'')+(m?m[3]:'');
+}
+/* "1.234,5", "1234.5", "-3" -> n\u00FAmero (o null): igual que DracoTables.parsePlanNumber */
+function dtPlParse(t){
+  t=String(t).replace(/\s/g,'').replace(/\u2212/g,'-'); if(!t) return null;
+  var lc=t.lastIndexOf(','), ld=t.lastIndexOf('.');
+  if(lc>ld) t=t.replace(/\./g,'').replace(',','.'); else if(lc>=0&&ld>lc) t=t.replace(/,/g,''); else if(ld>=0&&/^-?\d{1,3}(\.\d{3})+$/.test(t)) t=t.replace(/\./g,'');
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(t)?Number(t):null;
+}
+/* Lo escrito -> { k:'set'|'add'|'pct', v }: "+15%" y "-15%" suben o bajan; "+10" suma y "+-10" resta; lo dem\u00E1s sustituye ("-10" es el valor -10) */
+function dtPlOp(txt,nf){
+  var t=String(txt).replace(/\s/g,'').replace(/\u2212/g,'-'), m, n;
+  if(t==='') return {k:'set',v:''};
+  if((m=/^([+-])(.+)%$/.exec(t))){ n=dtPlParse(m[2]); return n==null?null:{k:'pct',v:(m[1]==='-'?-n:n)/100}; }
+  if((m=/^\+(.+)$/.exec(t))){ n=dtPlParse(m[1]); return n==null?null:{k:'add',v:n}; }
+  if((m=/^(.+)%$/.exec(t))){ n=/%/.test(nf||'')?dtPlParse(m[1]):null; return n==null?null:{k:'set',v:n/100}; }
+  n=dtPlParse(t); return n==null?null:{k:'set',v:n};
+}
+function dtPlCell(st,k){ return (st&&st.res&&st.res.grid&&st.res.grid.cells[k])||{}; }
+function dtPlHas(st,k){ return !!(st.pend&&Object.prototype.hasOwnProperty.call(st.pend,k)); }
+function dtPlVal(st,k){ return dtPlNum(dtPlHas(st,k)?st.pend[k]:dtPlCell(st,k).v); }
+/* informe y l\u00EDneas (dentro de su \u00E1rbol) de una celda; null si esa tabla no tiene \u00E1rbol */
+function dtPlAt(g,k){
+  var p=k.split('_'), r=+p[0], c=+p[1], l=(g&&g.ax)||[];
+  for(var i=0;i<l.length;i++){ var a=l[i], y=r-a.rows.at, x=c-a.cols.at; if(y>=0&&y<a.rows.key.length&&x>=0&&x<a.cols.key.length) return {a:a,y:y,x:x}; }
+  return null;
+}
+function dtPlIsAgg(g,k){ var w=dtPlAt(g,k); return !!w&&!(w.a.rows.leaf[w.y]&&w.a.cols.leaf[w.x]); }
+function dtPlKids(e){ if(!e.kids){ e.kids=e.key.map(function(){ return []; }); e.par.forEach(function(p,i){ if(p>=0&&e.kids[p]) e.kids[p].push(i); }); } return e.kids; }
+/* detalle que cuelga de una l\u00EDnea, con su parte si se reparte a partes iguales en cada nivel */
+function dtPlLeaves(e,i){
+  var K=dtPlKids(e), out=[]; (function go(n,w){ if(e.leaf[n]){ out.push({i:n,w:w}); return; }
+    var k=K[n].filter(function(x){ return dtPlHasLeaf(e,x); }); k.forEach(function(x){ go(x,w/k.length); }); })(i,1);
+  return out;
+}
+function dtPlHasLeaf(e,i){ if(!e.hl) e.hl={}; if(e.hl[i]===undefined) e.hl[i]=!!e.leaf[i]||dtPlKids(e)[i].some(function(x){ return dtPlHasLeaf(e,x); }); return e.hl[i]; }
+/* l\u00EDneas contra\u00EDdas bajo una l\u00EDnea (incluida ella): su detalle no est\u00E1 a la vista */
+function dtPlClosed(e,i){ if(e.col[i]) return i; var K=dtPlKids(e)[i]; for(var n=0;n<K.length;n++){ var c=dtPlClosed(e,K[n]); if(c>=0) return c; } return -1; }
+/* diferencia que aportan los cambios pendientes a cada total y nodo: { celda: diferencia } */
+function dtPlAgg(st){
+  var g=st&&st.res&&st.res.grid, D={}; if(!g||!st.pend) return D;
+  Object.keys(st.pend).forEach(function(k){
+    var w=dtPlAt(g,k); if(!w||!w.a.add[w.a.rows.m[w.y]||w.a.cols.m[w.x]||0]) return;
+    var d=(dtPlNum(st.pend[k])||0)-(dtPlNum(dtPlCell(st,k).v)||0); if(!d) return;
+    for(var y=w.y;y>=0;y=w.a.rows.par[y]) for(var x=w.x;x>=0;x=w.a.cols.par[x]){ if(y===w.y&&x===w.x) continue; var q=(w.a.rows.at+y)+'_'+(w.a.cols.at+x); D[q]=(D[q]||0)+d; }
+  });
+  return D;
+}
+function dtPlShown(st,k){ var D=dtPlAgg(st)[k], v=dtPlVal(st,k); return D===undefined?v:Math.round(((v||0)+D)*1e6)/1e6; }
+function dtPlText(st,k){ return dtPlFmt(dtPlShown(st,k),dtPlCell(st,k).nf); }
+function dtPlSet(st,k,v){
+  var o=dtPlNum(dtPlCell(st,k).v); st.pend=st.pend||{};
+  if(v===o||(v===''&&o===null)) delete st.pend[k]; else st.pend[k]=v;
+}
+function dtPlRound(v,d){ var f=Math.pow(10,d); return Math.round((v+(v<0?-1:1)*1e-9)*f)/f; }
+/* Aplica lo escrito en una celda. Devuelve true si ha cambiado algo. */
+function dtPlApply(id,k,txt){
+  var st=DTS[id], g=st.res.grid, cell=dtPlCell(st,k), op=dtPlOp(txt,cell.nf), w=dtPlAt(g,k);
+  if(!op){ tuToast('\u00AB'+txt+'\u00BB no es un valor v\u00E1lido. Escribe un n\u00FAmero, +10 para sumar o +15% para subir un porcentaje.','bad'); return false; }
+  var dec=Math.max(2,((/\.([0#?]+)/.exec(cell.nf||'')||[])[1]||'').length+(/%/.test(cell.nf||'')?2:0));
+  var v=dtPlVal(st,k);
+  if(!dtPlIsAgg(g,k)){
+    if(op.k==='pct'&&v===null){ tuToast('La celda est\u00E1 vac\u00EDa: no hay valor al que aplicar el porcentaje.','info'); return false; }
+    dtPlSet(st,k,op.k==='set'?op.v:dtPlRound(op.k==='add'?(v||0)+op.v:v*(1+op.v),Math.max(dec,4))); return true;
+  }
+  /* total o nodo: se reparte entre su detalle */
+  var a=w.a, mi=a.rows.m[w.y]||a.cols.m[w.x]||0;
+  if(!a.add[mi]){ tuToast('Esta medida no se suma (es una media, un m\u00E1ximo o un c\u00E1lculo), as\u00ED que su total no se puede repartir. Escribe en el detalle.','bad'); return false; }
+  var L=[]; dtPlLeaves(a.rows,w.y).forEach(function(r){ dtPlLeaves(a.cols,w.x).forEach(function(c){
+    var q=(a.rows.at+r.i)+'_'+(a.cols.at+c.i); if(dtPlCell(st,q).pl) L.push({k:q,w:r.w*c.w,v:dtPlVal(st,q)}); }); });
+  if(!L.length){ tuToast('Esta celda no tiene detalle en la tabla donde repartir el valor.','bad'); return false; }
+  var A=L.reduce(function(s,x){ return s+Math.abs(x.v||0); },0), how;
+  if(op.k==='pct'){
+    if(!A){ tuToast('Su detalle est\u00E1 vac\u00EDo: no hay valor al que aplicar el porcentaje.','info'); return false; }
+    /* cada hijo sube lo mismo en porcentaje; el redondeo se ajusta abajo */
+    L=L.filter(function(x){ return x.v; }); L.forEach(function(x){ x.d=x.v*op.v; }); how='en proporci\u00F3n';
+  } else {
+    var D=op.k==='add'?op.v:(op.v===''?0:op.v)-(dtPlShown(st,k)||0); if(!D) return false;
+    if(A){ L=L.filter(function(x){ return x.v; }); L.forEach(function(x){ x.d=D*Math.abs(x.v)/A; }); how='en proporci\u00F3n a sus valores'; }
+    else { var W=L.reduce(function(s,x){ return s+x.w; },0); L.forEach(function(x){ x.d=D*x.w/W; }); how='a partes iguales'; }
+  }
+  /* redondeo: los c\u00E9ntimos que falten o sobren van, de uno en uno, a las celdas que m\u00E1s perdieron al redondear; as\u00ED el total es
+     exactamente el escrito y los nodos intermedios tambi\u00E9n cuadran */
+  var f=Math.pow(10,dec), tot=0, sum=0, big=L[0];
+  L.forEach(function(x){ tot+=x.d; x.e=(x.v||0)+x.d; x.n=dtPlRound(x.e,dec); sum+=x.n-(x.v||0); if(Math.abs(x.d)>Math.abs(big.d)) big=x; });
+  if(op.k==='pct') tot=dtPlRound(tot,dec);
+  var left=tot-sum, u=left<0?-1:1, n=Math.min(L.length,Math.floor(Math.abs(left)*f+1e-6));
+  L.slice().sort(function(x,y){ return u*((y.e-y.n)-(x.e-x.n))||Math.abs(y.d)-Math.abs(x.d); }).slice(0,n).forEach(function(x){ x.n+=u/f; left-=u/f; });
+  big.n+=left; L.forEach(function(x){ x.n=Math.round(x.n*1e6)/1e6; });
+  L.forEach(function(x){ if(x.v!==null||x.n) dtPlSet(st,x.k,x.n); });
+  tuToast('Repartido en '+L.length+' celda'+(L.length===1?'':'s')+' '+how+'.','ok');
+  return true;
+}
+/* La tabla se ha vuelto a dibujar (desplegar o contraer): los cambios pendientes siguen a sus miembros, no a su posici\u00F3n */
+function dtPlMove(st,ng){
+  var og=st.res.grid, old=st.pend||{}, nw={}, lost=0;
+  Object.keys(old).forEach(function(k){
+    var w=dtPlAt(og,k), b=w&&((ng&&ng.ax)||[]).filter(function(x){ return x.id===w.a.id; })[0];
+    var y=b?b.rows.key.indexOf(w.a.rows.key[w.y]):-1, x=b?b.cols.key.indexOf(w.a.cols.key[w.x]):-1;
+    if(y>=0&&x>=0) nw[(b.rows.at+y)+'_'+(b.cols.at+x)]=old[k]; else lost++;
+  });
+  st.pend=nw; st.res.grid=ng; if(lost) tuToast('Se han descartado '+lost+' cambio(s) que ya no est\u00E1n a la vista.','info');
+}
+/* \u00BFHay cambios sin guardar en lo que se va a contraer? (contra\u00EDdo no se podr\u00EDan guardar) */
+function dtPlUnder(st,r,c){
+  var g=st.res.grid; if(!g||!g.ax) return false;
+  return Object.keys(st.pend||{}).some(function(k){ var w=dtPlAt(g,k); if(!w) return false;
+    var e=w.a.rows, i=w.y, t=r-e.at; if(r<e.at){ e=w.a.cols; i=w.x; t=c-e.at; }
+    for(;i>=0;i=e.par[i]) if(i===t) return true; return false; });
+}
+/* Despliega lo contra\u00EDdo bajo una celda y despu\u00E9s llama a then(nueva celda) */
+function dtPlOpen(id,k,then){
+  var st=DTS[id], b=DTB[id], n=0;
+  (function next(){
+    var g=st.res.grid, w=dtPlAt(g,k); if(!w) return then(k);
+    var e=w.a.rows, i=dtPlClosed(e,w.y), row=true; if(i<0){ e=w.a.cols; i=dtPlClosed(e,w.x); row=false; }
+    if(i<0||n++>300){ st.busy=false; return then(k); }
+    var r=-1, c=-1, j;
+    if(row){ r=e.at+i; for(j=w.a.cols.at-1;j>=0;j--) if(/^\u25B8 /.test(String(dtPlCell(st,r+'_'+j).v||''))){ c=j; break; } }
+    else { c=e.at+i; for(j=w.a.rows.at-1;j>=0;j--) if(/^\u25B8 /.test(String(dtPlCell(st,j+'_'+c).v||''))){ r=j; break; } }
+    if(r<0||c<0){ st.busy=false; tuToast('Despliega primero el nodo para poder repartir el valor entre su detalle.','info'); dtRender(id); return; }
+    var id0=w.a.id, rk=w.a.rows.key[w.y], ck=w.a.cols.key[w.x]; st.busy=true;
+    dcall('dt.toggle',{ref:b.ref,r:r,c:c}).then(function(res){
+      if(DTS[id]!==st) return; dtPlMove(st,res.grid);
+      var x=((res.grid||{}).ax||[]).filter(function(q){ return q.id===id0; })[0], y=x?x.rows.key.indexOf(rk):-1, z=x?x.cols.key.indexOf(ck):-1;
+      if(y<0||z<0){ st.busy=false; dtRender(id); return; }
+      k=(x.rows.at+y)+'_'+(x.cols.at+z); next();
+    },function(err){ st.busy=false; if(DTS[id]!==st) return; tuToast(tuErrText(err),'bad'); dtRender(id); });
+  })();
+}
 function dtPlEdit(id,td){
   var st=DTS[id]; if(!st||st.status!=='ready'||st.saving||td.querySelector('input')) return;
   st.pend=st.pend||{};
-  var k=td.getAttribute('data-pl'), cur=Object.prototype.hasOwnProperty.call(st.pend,k)?st.pend[k]:dtPlOrig(st,k);
+  if(st.busy) return;
+  var k=td.getAttribute('data-pl'), cur=dtPlText(st,k);
   var w=td.clientWidth, inp=document.createElement('input');
-  inp.type='text'; inp.className='dt-plin'; inp.value=cur; inp.setAttribute('inputmode','decimal'); inp.setAttribute('aria-label','Valor');
+  inp.type='text'; inp.className='dt-plin'; inp.value=cur;  inp.setAttribute('aria-label','Valor');
   td.textContent=''; td.appendChild(inp); inp.style.width=Math.max(60,w-8)+'px'; inp.focus(); inp.select();
   var done=false;
   var finish=function(save,move){
     if(done) return; done=true;
-    if(save){ var v=inp.value.trim(); if(v===dtPlOrig(st,k)) delete st.pend[k]; else st.pend[k]=v; }
+    var v=inp.value.trim();
+    if(save&&v!==cur){
+      var w=dtPlAt(st.res.grid,k);
+      if(w&&(dtPlClosed(w.a.rows,w.y)>=0||dtPlClosed(w.a.cols,w.x)>=0)){ dtRender(id); dtPlOpen(id,k,function(q){ dtPlApply(id,q,v); dtRender(id); }); return; }   /* contra\u00EDdo: se despliega para repartir en su detalle */
+      dtPlApply(id,k,v);
+    }
     dtRender(id);
     if(move){ var p=k.split('_'), r=+p[0], c=+p[1]; if(move==='down') r++; else if(move==='right') c++; else if(move==='left') c--; else if(move==='up') r--;
       var el=dtEl(id), nx=el&&el.querySelector('td.dt-pl[data-pl="'+r+'_'+c+'"]'); if(nx) dtPlEdit(id,nx); else { var same=el&&el.querySelector('td.dt-pl[data-pl="'+k+'"]'); if(same) same.focus(); } }
@@ -1698,7 +1848,7 @@ function dtPlSave(id){
   var st=DTS[id], b=DTB[id]; if(!st||!b||st.saving) return;
   var keys=Object.keys(st.pend||{}); if(!keys.length) return;
   st.saving=true; dtRender(id); var el=dtEl(id); if(el) dtVeil(el,true);
-  var pl={ref:b.ref,cells:keys.map(function(k){ var p=k.split('_'); return {r:+p[0],c:+p[1],v:st.pend[k]}; })};
+  var pl={ref:b.ref,cells:keys.map(function(k){ var p=k.split('_'), o={r:+p[0],c:+p[1],v:st.pend[k]}, w=dtPlAt(st.res.grid,k); if(w){ o.id=w.a.id; o.rk=w.a.rows.key[w.y]; o.ck=w.a.cols.key[w.x]; } return o; })};
   var vars=dvVarsPayload(); if(vars) pl.variables=vars;
   var fl=dfFiltersFor('tc',b.ref); if(fl.length) pl.filters=fl;
   var ax=dfAxisFor('tc',b.ref); if(ax) pl.axis=ax;
@@ -1743,12 +1893,12 @@ function dtTableHtml(b,res,extra,st){
   /* PLANIFICACI\u00D3N: si la tabla tiene informes de planificaci\u00F3n, sus celdas de valores se pueden editar y aparece Guardar */
   if(g&&g.planning&&!EDIT){
     var np=st&&st.pend?Object.keys(st.pend).length:0, sv=!!(st&&st.saving);
-    bar='<div class="dt-planbar"><span class="dt-plinfo">\u270E Planificaci\u00F3n: escribe en las celdas marcadas</span><span class="tu-sp"></span>'
+    bar='<div class="dt-planbar"><span class="dt-plinfo">\u270E Planificaci\u00F3n: escribe un valor, +10 o +15%. En un total o un nodo se reparte entre su detalle</span><span class="tu-sp"></span>'
       +(np?'<span class="tu-dirty">\u25CF '+np+' cambio'+(np===1?'':'s')+' sin guardar</span>':'')
       +'<button type="button" class="tu-btn" data-dt-act="pl-discard"'+(np&&!sv?'':' disabled')+'>Descartar</button>'
       +'<button type="button" class="tu-btn tu-pri" data-dt-act="pl-save"'+(np&&!sv?'':' disabled')+'>'+(sv?'Guardando\u2026':'Guardar')+'</button></div>';
   }
-  return head+bar+(extra||'')+warn+'<div class="'+(excel?'tu-wrap ':'')+'dt-wrap'+(excel?'':' dt-theme')+(gridl?' dt-gridl':'')+accCls+'"'+((mh>0||accSt)?' style="'+accSt+(mh>0?'max-height:'+mh+'px':'')+'"':'')+'>'+dtGridHtml(g,!excel,{grid:gridl,widths:dtColWidths(b).widths,all:dtColWidths(b).all,hAl:b.hAlign||'',dAl:b.dAlign||'',pend:(st&&st.pend)||null,plan:!!(g&&g.planning&&!EDIT),heat:b.heat||'',heatInv:!!b.heatInvert,heatCols:b.heatCols||''})+'</div>'
+  return head+bar+(extra||'')+warn+'<div class="'+(excel?'tu-wrap ':'')+'dt-wrap'+(excel?'':' dt-theme')+(gridl?' dt-gridl':'')+accCls+'"'+((mh>0||accSt)?' style="'+accSt+(mh>0?'max-height:'+mh+'px':'')+'"':'')+'>'+dtGridHtml(g,!excel,{grid:gridl,widths:dtColWidths(b).widths,all:dtColWidths(b).all,hAl:b.hAlign||'',dAl:b.dAlign||'',pend:(st&&st.pend)||null,agg:st?dtPlAgg(st):null,plan:!!(g&&g.planning&&!EDIT),heat:b.heat||'',heatInv:!!b.heatInvert,heatCols:b.heatCols||''})+'</div>'
     +(b.insight?'<div class="insight">'+inl(b.insight)+'</div>':'');   /* conclusi\u00F3n bajo la tabla (como en los gr\u00E1ficos) */
 }
 function dtRender(id){
@@ -1790,8 +1940,9 @@ document.addEventListener('click',function(e){
     return; }
   var plc=t.closest('td.dt-pl'); if(plc&&!EDIT){ dtPlEdit(id,plc); return; }
   var td=t.closest('td[data-dt-r]'); if(!td||st.busy||st.status!=='ready') return;
+  if(/open/.test((td.querySelector('.dt-chev')||{}).className||'')||/^\u25BE /.test(td.textContent)){ if(dtPlUnder(st,+td.getAttribute('data-dt-r'),+td.getAttribute('data-dt-c'))){ tuToast('Hay cambios sin guardar dentro de este nodo. Gu\u00E1rdalos o desc\u00E1rtalos antes de contraerlo.','info'); return; } }
   st.busy=true; td.style.opacity='.55';
-  dcall('dt.toggle',{ref:b.ref,r:+td.getAttribute('data-dt-r'),c:+td.getAttribute('data-dt-c')}).then(function(res){ st.busy=false; if(DTS[id]!==st) return; st.res.grid=res.grid; dtRender(id); },function(err){ st.busy=false; if(DTS[id]!==st) return; st.status='error'; st.err=err; dtRender(id); });
+  dcall('dt.toggle',{ref:b.ref,r:+td.getAttribute('data-dt-r'),c:+td.getAttribute('data-dt-c')}).then(function(res){ st.busy=false; if(DTS[id]!==st) return; dtPlMove(st,res.grid); dtRender(id); },function(err){ st.busy=false; if(DTS[id]!==st) return; st.status='error'; st.err=err; dtRender(id); });
 });
 
 function tuUid(){ return 'r'+Math.random().toString(36).slice(2,9)+Date.now().toString(36).slice(-3); }
@@ -4139,6 +4290,8 @@ tr[data-act="cross"]{cursor:pointer}tr[data-act="cross"]:hover td{background:col
 .dt-grid td.dt-pl{cursor:text;background:color-mix(in srgb,var(--brand) 4%,transparent);box-shadow:inset 0 -1px 0 color-mix(in srgb,var(--brand) 30%,transparent)}
 .dt-grid td.dt-pl:hover{background:color-mix(in srgb,var(--brand) 9%,transparent)}
 .dt-grid td.dt-pl:focus{outline:2px solid var(--brand);outline-offset:-2px}
+.dt-grid td.dt-agg,.dt-grid td.dt-agg.dt-pl{background:none;box-shadow:none}.dt-grid td.dt-agg.dt-pl:hover{background:color-mix(in srgb,var(--brand) 7%,transparent)}
+.dt-grid td.dt-agg.dt-aggm{box-shadow:inset 0 -2px 0 color-mix(in srgb,#06b6d4 65%,transparent)}
 .dt-grid td.dt-mod{background:color-mix(in srgb,#06b6d4 20%,transparent)!important;font-weight:600;color:var(--ink)}
 .dt-plin{font:inherit;text-align:right;padding:2px 6px;border:1.5px solid var(--brand);border-radius:6px;background:var(--surface);color:var(--ink);outline:none}
 .blk[hidden],section[hidden]{display:none!important}

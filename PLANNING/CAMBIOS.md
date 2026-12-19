@@ -3,6 +3,14 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Planificación en la tabla: totales editables, +10 y +15%
+- **Aspecto:** los nodos y totales ya no llevan el fondo azul de planificable (siguen siendo editables) y sus cifras y títulos van a la derecha. Si los cambios pendientes les afectan, llevan una línea turquesa debajo y su valor se recalcula al momento.
+- **Qué se puede escribir:** un número (sustituye), `+10` (suma), `+-10` (resta), `+15%` / `-15%` (sube o baja). `-10` es el valor −10.
+- **Reparto:** lo escrito en un total o nodo baja a su detalle: en proporción si algún hijo tiene valor (los vacíos se quedan vacíos) y, si no, a partes iguales entre los hijos, nivel a nivel. El total queda exacto al céntimo. Un nodo contraído se despliega solo. Las medidas que no se suman no se reparten.
+- **Guardado:** solo se graban celdas de detalle, localizadas por sus miembros. Antes, escribir en un nodo o en TOTAL grababa una línea con ese texto como si fuera un miembro.
+- **Corrección:** desplegar o contraer con cambios sin guardar los dejaba en otra fila.
+- Cambia `informes-herramienta.html`, `js/draco-tables.js`, `tools/sync-addin.py`, `tools/templates/engine-api.js`, `tools/templates/host-bridge.js` y `tablas-draco/` (regenerado). `ADDIN/src` no cambia.
+
 ## Tarjetas con hipervínculo
 - Las cifras, los KPIs Draco y las tarjetas pueden llevar a una sección, una barra lateral, un popup (`target`) o una dirección web (`url`, en otra pestaña).
 - Con enlace, al pasar el ratón se marca el contorno con el color principal y sale la mano. También funciona con el teclado.
