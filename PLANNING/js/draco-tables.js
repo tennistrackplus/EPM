@@ -24,7 +24,7 @@ const DracoTables = {
     MAX_NAME: 120,
     MAX_DESC: 500,
     MAX_ENGINES: 6,
-    ENGINE_URL: "tablas-draco/engine.html?v=20261218o",
+    ENGINE_URL: "tablas-draco/engine.html?v=20261219e",
 
     engines: new Map(),      // "proyecto:id" -> { frame, host, stamp, chain, lastUse }
     pending: {},             // precarga: "proyecto:id" -> { pr, at }
@@ -510,6 +510,7 @@ const DracoTables = {
         frame.style.cssText = "position:absolute;width:0;height:0;border:0;visibility:hidden;";
         const host = { state, selection: { r1: 0, c1: 0, r2: 0, c2: 0 }, cubes: [], resolveModel: async () => null, markDirty() {}, renderGrid() {} };
         frame.__dracoHost = host;
+        host.engineFrame = frame;
         const ready = new Promise((resolve) => frame.addEventListener("load", () => resolve()));
         frame.src = this.ENGINE_URL;
         document.body.appendChild(frame);
@@ -582,6 +583,23 @@ const DracoTables = {
         return out;
     },
 
+    /**
+     * PLANIFICACIÓN: árbol padre-hijos de las filas y columnas de cada informe editable, en coordenadas de la foto
+     * (ver planAxes en tools/templates/engine-api.js). Sin árbol (ejes estáticos) el informe no sale en la lista.
+     */
+    planTrees(plan, win, r0, c0) {
+        const all = (win && win.DracoEngineApi && win.DracoEngineApi.planAxes) || {};
+        return plan.map(x => {
+            const a = all[x.reportId] || all[Number(x.reportId)];
+            if (!a) return null;
+            const ax = (e, first, last, base) => {   // líneas del rango: first..last (0-based de la hoja)
+                const n = last - first + 1, d = first - e.off, at = (l, v) => Array.from({ length: n }, (_, i) => l[i + d] === undefined ? v : l[i + d]);
+                return { at: first - base, key: at(e.key, ""), par: at(e.par, -1).map(p => p < 0 ? -1 : p - d), leaf: at(e.leaf, 0), col: at(e.col, 0), m: at(e.m, 0) };
+            };
+            return { id: String(x.reportId), rows: ax(a.rows, x.r1, x.r2, r0), cols: ax(a.cols, x.c1, x.c2, c0), add: a.add };
+        }).filter(Boolean);
+    },
+
     snapshot(host) {
         const cells = host.state.cells || {};
         const plan = this.planningRanges(host);
@@ -617,15 +635,19 @@ const DracoTables = {
             if (Object.keys(cell).length) out[`${r - r1}_${c - c1}`] = cell;
         });
         // celdas editables (pl): las de los rangos de valores de los informes de planificación
+        // (las de cálculos entre miembros no son datos: no se editan)
+        const win = host.engineFrame && host.engineFrame.contentWindow;
+        const isCalc = (id, r, c) => { try { return !!(win && win.isDracoCalcCell && win.isDracoCalcCell(Number(id), r, c)); } catch (e) { return false; } };
         plan.forEach(x => {
             for (let r = x.r1; r <= x.r2; r++) for (let c = x.c1; c <= x.c2; c++) {
+                if (isCalc(x.reportId, r, c)) continue;
                 const k = `${r - r1}_${c - c1}`;
                 out[k] = Object.assign(out[k] || {}, { pl: 1 });
             }
         });
         const merges = (host.state.merges || []).filter(m => m.r >= r1 && m.r <= r2 && m.c >= c1 && m.c <= c2)
             .map(m => ({ r: m.r - r1, c: m.c - c1, rowSpan: m.rowSpan, colSpan: m.colSpan }));
-        return { r0: r1, c0: c1, rows: r2 - r1 + 1, cols: c2 - c1 + 1, cells: out, merges, planning: plan.length > 0 };
+        return { r0: r1, c0: c1, rows: r2 - r1 + 1, cols: c2 - c1 + 1, cells: out, merges, planning: plan.length > 0, ax: plan.length ? this.planTrees(plan, win, r1, c1) : [] };
     },
 
     /**
@@ -995,6 +1017,23 @@ const DracoTables = {
         return isFinite(n) ? n : null;
     },
 
+    /** Celdas sueltas [{ r, c }] -> rectángulos que las cubren exactamente (sin incluir ninguna otra). */
+    cellBlocks(list) {
+        const rows = new Map();
+        list.forEach(x => { if (!rows.has(x.r)) rows.set(x.r, new Set()); rows.get(x.r).add(x.c); });
+        const out = [], open = new Map();
+        Array.from(rows.keys()).sort((a, b) => a - b).forEach(r => {
+            const cs = Array.from(rows.get(r)).sort((a, b) => a - b);
+            for (let i = 0; i < cs.length;) {
+                let j = i; while (j + 1 < cs.length && cs[j + 1] === cs[j] + 1) j++;
+                const k = cs[i] + "_" + cs[j], o = open.get(k);
+                if (o && o.r2 === r - 1) o.r2 = r; else { const n = { r1: r, c1: cs[i], r2: r, c2: cs[j] }; out.push(n); open.set(k, n); }
+                i = j + 1;
+            }
+        });
+        return out;
+    },
+
     /**
      * PLANIFICACIÓN (como el botón «Guardar planificación» del add-in): cells = [{ r, c, v }] en coordenadas de la
      * foto que ve la página. Se vuelve a pintar la tabla con los mismos parámetros (mismas posiciones), se comprueba
@@ -1002,6 +1041,8 @@ const DracoTables = {
      * y se dispara el mismo onChanged que en Excel (lo recoge handleDracoPlanningValueChanged del add-in). Después,
      * la misma secuencia que guardarPlanificacion: cambios reales, dimensiones obligatorias, MERGE y vaciar el
      * registro. Devuelve la tabla recién recalculada y { saved }.
+     * Con id, rk y ck (informe y miembros de la fila y la columna) la celda se localiza por sus miembros y no por su
+     * posición, y solo se admite si es de detalle: un total o un nodo se grabaría como un miembro que no existe.
      */
     async planSave(project, id, cells, opts) {
         if (!Array.isArray(cells) || !cells.length) throw this.fail("BAD_INPUT", "No hay cambios que guardar.");
@@ -1020,16 +1061,26 @@ const DracoTables = {
             const store = eng.host.state.cells;
             let written = false;
             try {
+                const done = [];
                 for (const x of cells) {
-                    const r = g.r0 + Number(x.r), c = g.c0 + Number(x.c);
+                    let r = g.r0 + Number(x.r), c = g.c0 + Number(x.c);
+                    const tree = x.id === undefined ? null : (g.ax || []).find(a => a.id === String(x.id));
+                    if (x.id !== undefined) {
+                        const i = tree ? tree.rows.key.indexOf(x.rk) : -1, j = tree ? tree.cols.key.indexOf(x.ck) : -1;
+                        if (i < 0 || j < 0) throw this.fail("MOVED", "La tabla ha cambiado desde que la abriste y alguna celda ya no está. Recárgala y vuelve a escribir los cambios.");
+                        if (!tree.rows.leaf[i] || !tree.cols.leaf[j]) throw this.fail("NOT_LEAF", "Solo se pueden guardar celdas de detalle, no totales ni nodos de una jerarquía.");
+                        r = g.r0 + tree.rows.at + i; c = g.c0 + tree.cols.at + j;
+                    }
                     if (!editable(r, c)) throw this.fail("NOT_PLANNING", "Una de las celdas modificadas no se puede editar (no es de un informe de planificación).");
                     const v = this.parsePlanNumber(x.v);
                     if (v === null && String(x.v == null ? "" : x.v).trim() !== "") throw this.fail("BAD_VALUE", `«${x.v}» no es un número válido.`);
                     const k = `${r}_${c}`;
                     store[k] = Object.assign({}, store[k] || {}, { v: v === null ? "" : v });
                     written = true;
-                    await win.__fireExcelEvent("onChanged", r, c);
+                    done.push({ r, c });
                 }
+                // un aviso por bloque de celdas contiguas (no por celda): repartir un total puede tocar cientos
+                for (const x of this.cellBlocks(done)) await win.__fireExcelEvent("onChanged", x.r1, x.c1, x.r2, x.c2);
                 await win.filterDracoPlanningRealChanges();
                 const validation = await win.validateDracoPlanningMandatoryDimensions();
                 if (!validation.valid) {
