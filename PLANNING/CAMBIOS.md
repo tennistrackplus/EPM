@@ -3,6 +3,12 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Filtros de la barra con ID y texto
+- Cada filtro tiene **Qué se ve**: ID, Texto o ID y texto. Siempre se filtra (y se graba la planificación) por el ID.
+- **Columna del texto**: automática (la del modelo semántico, el atributo descriptivo de la dimensión en Planning o, si solo hay otro atributo, ese) o elegida a mano. Si no hay texto, se ve el ID.
+- **Opción «Todos»**: se puede quitar. «Todos» quita el filtro de la barra y queda el valor fijo de la tabla, si lo tiene.
+- En el .draco: `"show": "TEXT" | "ID_TEXT"`, `"textAttr"` y `"noAll": "1"`.
+
 ## Exportar e importar el informe en .draco
 - **Exportar .draco** (nuevo): descarga el informe abierto, tal como está en pantalla, con el mismo JSON que se guarda en el proyecto.
 - **Importar .draco** (antes «Abrir archivo»): carga el fichero en el informe abierto. Sigue siendo el mismo informe y no se guarda hasta pulsar Guardar. Se usa el tema del fichero.

@@ -2086,7 +2086,8 @@ document.addEventListener('click',function(e){
   if(act==='dfm-open'){ DFOPEN=(DFOPEN===id)?null:id; DFMT[id]=dfMultiSel(f).slice(); dfPaint(); return; }
   var next=act==='dfm-all'?[]:(DFMT[id]||[]);
   next=((DFM[id]&&DFM[id].list)||[]).filter(function(x){ return next.indexOf(x)>=0; }).concat(next.filter(function(x){ return !((DFM[id]&&DFM[id].list)||[]).some(function(y){ return y===x; }); }));
-  DFOPEN=null; dfSet(id,JSON.stringify(next));
+  DFOPEN=null; if(f.noAll&&!next.length){ dfPaint(); tuToast('Elige al menos un valor.','info'); return; }
+  dfSet(id,JSON.stringify(next));
 });
 document.addEventListener('change',function(e){
   var t=e.target; if(!t||!t.hasAttribute||!t.hasAttribute('data-dfm-v')) return;
@@ -2183,9 +2184,13 @@ function dfSecSpy(){
   }
   dfPaint();
 }
+/* f.show: qu\u00E9 se ve de cada valor: '' = id, 'TEXT' = texto, 'ID_TEXT' = id y texto (f.textAttr: columna del texto; vac\u00EDa = la
+   de la dimensi\u00F3n). Siempre se filtra por el id. f.noAll: sin la opci\u00F3n \u00ABTodos\u00BB. */
+function dfLab(f,x){ var M=DFM[f.id], t=f.show&&M&&M.txt&&Object.prototype.hasOwnProperty.call(M.txt,x)?M.txt[x]:''; return !t?x:(f.show==='TEXT'?t:x+' \u00B7 '+t); }
 function dfLoad(f){
   if(!f.cube||!f.dim||DFM[f.id]) return; DFM[f.id]={status:'loading',list:[]};
-  dcall('dt.members',{cube:f.cube,dim:f.dim,attr:f.attr}).then(function(l){ DFM[f.id]={status:'ready',list:l||[]}; dfPaint(); },function(){ DFM[f.id]={status:'error',list:[]}; dfPaint(); });
+  var pl={cube:f.cube,dim:f.dim,attr:f.attr}; if(f.show){ pl.text=true; pl.textAttr=f.textAttr||''; }
+  dcall('dt.members',pl).then(function(l){ var tx={}; l=(l||[]).map(function(x){ if(x&&typeof x==='object'){ if(x.t) tx[x.v]=x.t; return x.v; } return x; }); DFM[f.id]={status:'ready',list:l,txt:tx}; dfPaint(); },function(){ DFM[f.id]={status:'error',list:[]}; dfPaint(); });
 }
 function dfCtl(f){
   if(f.type==='axis'){
@@ -2203,18 +2208,18 @@ function dfCtl(f){
     /* varios valores: desplegable con casillas; se aplica con \u00ABAplicar\u00BB (una sola consulta) */
     var sel=dfMultiSel(f), open=DFOPEN===f.id, temp=open?(DFMT[f.id]||sel):sel;
     sel.forEach(function(x){ if(list.indexOf(x)<0) list=[x].concat(list); });
-    var txt=sel.length?(sel.length===1?sel[0]:sel.length+' seleccionados'):'Todos';
+    var txt=sel.length?(sel.length===1?dfLab(f,sel[0]):sel.length+' seleccionados'):'Todos';
     return '<div class="fc dfm"'+hid+'>'+lab+'<div class="dfm-w"><button type="button" class="dfm-btn'+(sel.length?' on':'')+'" data-act="dfm-open" data-df="'+esc(f.id)+'" aria-expanded="'+(open?'true':'false')+'"'+off+'>'+esc(txt)+' \u25BE</button>'
-      +(open?'<div class="dfm-pop" role="listbox" aria-multiselectable="true"><div class="dfm-list">'+(list.length?list.map(function(x){ return '<label><input type="checkbox" data-dfm-v="'+esc(x)+'" data-dfm="'+esc(f.id)+'"'+(temp.indexOf(x)>=0?' checked':'')+'><span>'+esc(x)+'</span></label>'; }).join(''):'<p class="dfm-empty">'+(M&&M.status==='loading'?'Cargando\u2026':'Sin valores')+'</p>')+'</div>'
-        +'<div class="dfm-act"><button type="button" data-act="dfm-all" data-df="'+esc(f.id)+'">Todos</button><button type="button" class="pri" data-act="dfm-apply" data-df="'+esc(f.id)+'">Aplicar</button></div></div>':'')
+      +(open?'<div class="dfm-pop" role="listbox" aria-multiselectable="true"><div class="dfm-list">'+(list.length?list.map(function(x){ return '<label><input type="checkbox" data-dfm-v="'+esc(x)+'" data-dfm="'+esc(f.id)+'"'+(temp.indexOf(x)>=0?' checked':'')+'><span>'+esc(dfLab(f,x))+'</span></label>'; }).join(''):'<p class="dfm-empty">'+(M&&M.status==='loading'?'Cargando\u2026':'Sin valores')+'</p>')+'</div>'
+        +'<div class="dfm-act">'+(f.noAll?'':'<button type="button" data-act="dfm-all" data-df="'+esc(f.id)+'">Todos</button>')+'<button type="button" class="pri" data-act="dfm-apply" data-df="'+esc(f.id)+'">Aplicar</button></div></div>':'')
       +'</div></div>';
   }
   if(f.type==='pills'||f.type==='chips'){
     var cls=f.type==='chips'?'chipb':'pill', wrapc=f.type==='chips'?'chipsb':'pills';
-    return '<div class="fc"'+hid+'>'+lab+'<div class="'+wrapc+'"><button class="'+cls+(v===''?' on':'')+'" data-act="dfpill" data-df="'+esc(f.id)+'" data-v=""'+off+'>Todos</button>'
-      +list.map(function(x){ return '<button class="'+cls+(v===x?' on':'')+'" data-act="dfpill" data-df="'+esc(f.id)+'" data-v="'+esc(x)+'"'+off+'>'+esc(x)+'</button>'; }).join('')+'</div></div>';
+    return '<div class="fc"'+hid+'>'+lab+'<div class="'+wrapc+'">'+(f.noAll?'':'<button class="'+cls+(v===''?' on':'')+'" data-act="dfpill" data-df="'+esc(f.id)+'" data-v=""'+off+'>Todos</button>')
+      +list.map(function(x){ return '<button class="'+cls+(v===x?' on':'')+'" data-act="dfpill" data-df="'+esc(f.id)+'" data-v="'+esc(x)+'"'+off+'>'+esc(dfLab(f,x))+'</button>'; }).join('')+'</div></div>';
   }
-  return '<label class="fc"'+hid+'>'+lab+'<select data-df="'+esc(f.id)+'"'+off+'><option value="">Todos</option>'+list.map(function(x){ return '<option'+(v===x?' selected':'')+'>'+esc(x)+'</option>'; }).join('')+'</select></label>';
+  return '<label class="fc"'+hid+'>'+lab+'<select data-df="'+esc(f.id)+'"'+off+'>'+(f.noAll&&v?'':'<option value="">'+(f.noAll?'Elige\u2026':'Todos')+'</option>')+list.map(function(x){ return '<option value="'+esc(x)+'"'+(v===x?' selected':'')+'>'+esc(dfLab(f,x))+'</option>'; }).join('')+'</select></label>';
 }
 function dfChanged(){ return DFS.some(function(f){ return (DFV[f.id]||'')!==dfDef(f); }); }
 function dfPaint(){ var fb=document.getElementById('fbar'); if(fb) fb.innerHTML=fbarHtml(); }
@@ -4886,7 +4891,9 @@ function validate(spec){
         else if(!Array.isArray(f.def)||!f.def.length) w.push(p+': marca al menos un campo por defecto.');
         if(!(f.objs||[]).length) w.push(p+': el filtro de campos no se aplica a ninguna Tabla o Gr\u00E1fico Draco.');
       }
-      else if(!f.dim) w.push(p+': elige el cubo y el campo del filtro.'); });
+      else { if(!f.dim) w.push(p+': elige el cubo y el campo del filtro.');
+        if(f.show&&['TEXT','ID_TEXT'].indexOf(f.show)<0) e.push(p+': "show" debe ser TEXT o ID_TEXT.');
+        if(f.noAll&&!(f.def&&f.def.length)) w.push(p+': sin la opci\u00F3n \u00ABTodos\u00BB conviene un valor inicial.'); } });
   }
   /* KPIs calculados y comparaciones: los KPIs a los que se refieren deben existir (en dracoKpis o en dracoKpisNew) */
   (Array.isArray(spec.dracoKpisNew)?spec.dracoKpisNew:[]).concat(Array.isArray(spec.dracoKpis)?spec.dracoKpis:[]).forEach(function(k){ if(!k) return;
@@ -7681,7 +7688,9 @@ function dfManager(){
 function edDF(f,i){
   var h=gText('Etiqueta','label',f.label,'Por ejemplo: Versi\u00F3n')
     +gSel('Tipo de control','type',f.type||'select',[['select','Desplegable'],['pills','Pastillas'],['chips','Chips'],['axis','Campos del eje (elige qu\u00E9 campos se ven)']])
-    +(f.type==='axis'?'':gSel('Valores','multi',f.multi?'1':'',[['','Uno'],['1','Varios (solo filtra: no da valor a variables)']]));
+    +(f.type==='axis'?'':gSel('Valores','multi',f.multi?'1':'',[['','Uno'],['1','Varios (solo filtra: no da valor a variables)']])
+      +gSel('Qu\u00E9 se ve','show',f.show||'',[['','ID'],['TEXT','Texto'],['ID_TEXT','ID y texto']])
+      +gSel('Opci\u00F3n \u00ABTodos\u00BB','noAll',f.noAll?'1':'',[['','S\u00ED: quita este filtro y queda el de la tabla'],['1','No: siempre hay un valor elegido']]));
   if(!HOSTED) return h+edNote('El campo y los v\u00EDnculos se configuran dentro de Draco Planning.');
   return h+'<div id="dfBox"><p class="insp-hint">Cargando\u2026</p></div>'
     +'<button class="btn small" data-df-del="'+i+'" type="button" style="margin-top:10px">Borrar el filtro</button>';
@@ -7693,8 +7702,8 @@ function dfAfterRender(){
   var refs=dfObjects().map(function(o){ return o.id; }), rk=refs.join('|');
   var pC=DFE.cubes?Promise.resolve(DFE.cubes):dtCall('dt.cubes').then(function(l){ DFE.cubes=l; return l; });
   var pF=f.cube?(DFE.fields[f.cube]?Promise.resolve(DFE.fields[f.cube]):dtCall('dt.fields',{cube:f.cube}).then(function(l){ DFE.fields[f.cube]=l; return l; })):Promise.resolve([]);
-  var mk=f.cube+'|'+f.dim+'|'+f.attr;
-  var pM=(f.cube&&f.dim)?(DFE.members[mk]?Promise.resolve(DFE.members[mk]):dtCall('dt.members',{cube:f.cube,dim:f.dim,attr:f.attr}).then(function(l){ DFE.members[mk]=l; return l; },function(){ return []; })):Promise.resolve([]);
+  var mk=f.cube+'|'+f.dim+'|'+f.attr+(f.show?'|T|'+(f.textAttr||''):'');
+  var pM=(f.cube&&f.dim)?(DFE.members[mk]?Promise.resolve(DFE.members[mk]):dtCall('dt.members',{cube:f.cube,dim:f.dim,attr:f.attr,text:!!f.show,textAttr:f.textAttr||''}).then(function(l){ DFE.members[mk]=l; return l; },function(){ return []; })):Promise.resolve([]);
   var pV=(DFE.vars&&DFE.varsKey===rk)?Promise.resolve(DFE.vars):(refs.length?dtCall('dt.varsFor',{refs:refs}):Promise.resolve([])).then(function(l){ DFE.vars=l; DFE.varsKey=rk; return l; });
   /* informes de cada tabla (principal y vinculados): un filtro puede ir solo a uno de ellos */
   DFE.reps=DFE.reps||{};
@@ -7707,7 +7716,8 @@ function dfPaintBox(f,cubes,fields,members,vars){
   if(f.type==='axis'){ el.innerHTML=dfAxisBox(f,cubes,fields,opt); return; }
   var h='<label class="ef"><span>Cubo o modelo</span><select data-dfcube>'+opt('','\u2014 elige un cubo o modelo \u2014',!f.cube)+cubeOpts(cubes,f.cube,opt)+'</select></label>';
   if(f.cube){ var fk=f.dim?(f.dim+'|'+f.attr):''; h+='<label class="ef"><span>Campo (dimensi\u00F3n \u00B7 atributo)</span><select data-dffield>'+opt('','\u2014 elige un campo \u2014',!fk)+(fields||[]).map(function(x){ var k=x.dim+'|'+x.attr; return opt(k,x.label,k===fk); }).join('')+'</select></label>'; }
-  if(f.dim) h+='<label class="ef"><span>Valor inicial</span><select data-dfdef>'+opt('','Todos (sin filtrar)',!f.def)+(members||[]).slice(0,2000).map(function(v){ return opt(v,v,v===f.def); }).join('')+'</select></label>';
+  if(f.dim&&f.show) h+='<label class="ef"><span>Columna del texto</span><select data-dftext>'+opt('','Autom\u00E1tica (la de la dimensi\u00F3n)',!f.textAttr)+(fields||[]).filter(function(x){ return x.dim===f.dim&&x.attr!==f.attr; }).map(function(x){ return opt(x.attr,x.attr,x.attr===f.textAttr); }).join('')+'</select></label>';
+  if(f.dim) h+='<label class="ef"><span>Valor inicial</span><select data-dfdef>'+opt('','Todos (sin filtrar)',!f.def)+(members||[]).slice(0,2000).map(function(v){ var t=''; if(v&&typeof v==='object'){ t=v.t; v=v.v; } return opt(v,!t?v:(f.show==='TEXT'?t:v+' \u00B7 '+t),v===f.def); }).join('')+'</select></label>';
   if(f.multi){ h+='<div class="insp-sec">Vincular a variables</div><p class="insp-hint">Con varios valores el filtro solo filtra directamente: no da valor a variables.</p>'; }
   /* Vincular a variables: TODAS las del informe (tablas y gr\u00E1ficos + KPIs) */
   var vm={}; (vars||[]).forEach(function(v){ vm[v.name]={name:v.name,info:(v.dim||'')+' \u00B7 '+(v.attr||''),uso:(v.tablas||[]).join(', ')}; });
@@ -7770,7 +7780,8 @@ $('inspBody').addEventListener('click',function(e){
 $('inspBody').addEventListener('change',function(e){
   var t=e.target;
   if(t.hasAttribute('data-dfcube')) return dfUpd(function(f){ f.cube=t.value; f.dim=''; f.attr=''; f.def=''; edRender(); });
-  if(t.hasAttribute('data-dffield')) return dfUpd(function(f){ var p=t.value.split('|'); f.dim=p[0]||''; f.attr=p[1]||''; f.def=''; if(!f.label||f.label==='Filtro') f.label=(p[1]||'Filtro'); edRender(); });
+  if(t.hasAttribute('data-dffield')) return dfUpd(function(f){ var p=t.value.split('|'); f.dim=p[0]||''; f.attr=p[1]||''; f.def=''; delete f.textAttr; if(!f.label||f.label==='Filtro') f.label=(p[1]||'Filtro'); edRender(); });
+  if(t.hasAttribute('data-dftext')) return dfUpd(function(f){ if(t.value) f.textAttr=t.value; else delete f.textAttr; edRender(); });
   if(t.hasAttribute('data-dfdef')) return dfUpd(function(f){ f.def=t.value; });
   if(t.hasAttribute('data-dfvar')) return dfUpd(function(f){ var n=t.getAttribute('data-dfvar'); f.vars=(f.vars||[]).filter(function(x){ return String(x).toUpperCase()!==n; }); if(t.checked) f.vars.push(n); });
   if(t.hasAttribute('data-dfobj')) return dfUpd(function(f){ var k=t.getAttribute('data-dfobj'), id=t.getAttribute('data-id'), rep=t.getAttribute('data-rep')||'';
