@@ -881,7 +881,7 @@ function dracoSnapshot(){
   Object.keys(DCB).forEach(function(id){ var b=DCB[id], st=DCS[id]; if(b&&b.ref&&st&&st.res&&st.res.grid&&!g[b.ref]) g[b.ref]=st.res; });
   if(DSNAP&&DSNAP.grids) Object.keys(DSNAP.grids).forEach(function(r){ if(!g[r]) g[r]=DSNAP.grids[r]; });
   var k=(KPV.status==='ready')?{values:KPV.values||{},errors:KPV.errors||{},trends:KPV.trends||{}}:(KPV.prev?{values:KPV.prev.values||{},errors:{},trends:KPV.prev.trends||{}}:(DSNAP&&DSNAP.kpi)||null);
-  return {grids:g,kpi:k,at:new Date().toISOString()};
+  return {grids:g,kpi:k,dfv:JSON.parse(JSON.stringify(DFV)),at:new Date().toISOString()};
 }
 window.__dracoSnapshot=dracoSnapshot;
 /* resultado de la instant\u00E1nea para pintar (sin la barra de planificaci\u00F3n: es una foto) */
@@ -903,9 +903,15 @@ function kpiEnsure(){
   var prev=(KPV.status==='ready')?KPV:KPV.prev; if(prev) prev.prev=null;
   KPV={key:key,status:'loading',values:{},errors:{},sigs:sigs,prev:prev||null};
   var kp={refs:refs}; if(vars) kp.variables=vars; if(Object.keys(kf).length) kp.filters=kf;
-  dcall('dt.kpis',kp).then(function(r){ if(KPV.key!==key) return; KPV.status='ready'; KPV.values=r.values||{}; KPV.errors=r.errors||{}; KPV.trends=r.trends||{}; update(); },
-    function(e){ if(KPV.key!==key) return; KPV.status='error'; KPV.err=e; update(); });
+  dcall('dt.kpis',kp).then(function(r){ if(KPV.key!==key) return; KPV.status='ready'; KPV.values=r.values||{}; KPV.errors=r.errors||{}; KPV.trends=r.trends||{}; KPHOLD=false; kpiPaint(); },
+    function(e){ if(KPV.key!==key) return; KPV.status='error'; KPV.err=e; KPHOLD=false; kpiPaint(); });
 }
+/* Al guardar la planificaci\u00F3n todos los KPIs pasan a "\u2026" (sus datos pueden haber cambiado) hasta que llega su valor nuevo */
+var KPHOLD=false;
+function kpiHold(on){ on=!!on&&kpiDefs().some(function(k){ return !k.calc&&k.id; }); if(on===KPHOLD) return; KPHOLD=on; update(); }
+/* llegan los KPIs: se repinta la p\u00E1gina, salvo con una celda de planificaci\u00F3n abierta (se espera a que se cierre) */
+function kpiPaint(){ if(document.querySelector('input.dt-plin')) setTimeout(kpiPaint,300); else update(); }
+function kpiReload(){ kpiHold(true); KPV.key=''; kpiEnsure(); }
 function kpiRefresh(){ KPV.key=''; kpiEnsure(); if(KPV.status==='loading') setTimeout(update,0); }
 /* pinta ya el "actualizando" de los KPIs. update() y no paintAll(): paintAll vac\u00EDa los bloques que se montan aparte
    (selector de variables, Tablas y Gr\u00E1ficos Draco...) y no los vuelve a montar hasta que llegan los KPIs, lo que hac\u00EDa
@@ -961,6 +967,7 @@ function kpiSpark(tr){
 }
 function kpiPending(k){
   if(k&&k.calc){ var rr=kpiCalcRefs(k.calc); for(var q=0;q<rr.length;q++){ var kk=kpiByName(rr[q]); if(kk&&kk!==k&&kpiPending(kk)) return true; } return false; }
+  if(KPHOLD&&!EDIT) return true;
   if(KPV.status!=='loading'&&KPV.status!=='idle') return false;
   var p=KPV.prev; return !(p&&p.sigs&&KPV.sigs&&p.sigs[k.id]===KPV.sigs[k.id]&&Object.prototype.hasOwnProperty.call(p.values,k.id));
 }
@@ -983,7 +990,7 @@ function kpiErr(k){
   return KPV.errors&&KPV.errors[k.id];
 }
 function tok(s){
-  s=String(s==null?'':s).replace(/\$\$([A-Za-z][A-Za-z0-9_]*)(?::(VSPPTO|VSAA))?\$\$/gi,function(m,n,sf){ var k=kpiByName(n); if(!k) return m;
+  s=String(s==null?'':s).replace(/\$\$([A-Za-z][A-Za-z0-9_]*)(?::(VSPPTO|VSAA))?\$\$/gi,function(m,n,sf){ var k=kpiByName(n); if(!k){ var sw=!sf&&swByName(n); return sw?swOpt(sw).label:m; }
     if(!sf) return kpiValueText(k);
     if(EDIT||!kpiLive()) return '\u00AB\u0394 '+(k.label||k.name)+'\u00BB';
     var c=kpiCmp(k,String(sf).toUpperCase()==='VSPPTO'?k.vsPpto:k.vsLy); return c?kpiCmpText(c,''):'\u2014'; });
@@ -1855,12 +1862,16 @@ document.addEventListener('mousedown',function(e){ if(e.target.closest&&e.target
 function dtPlSave(id){
   var st=DTS[id], b=DTB[id]; if(!st||!b||st.saving) return;
   var keys=Object.keys(st.pend||{}); if(!keys.length) return;
-  st.saving=true; dtRender(id); var el=dtEl(id); if(el) dtVeil(el,true);
-  var pl={ref:b.ref,cells:keys.map(function(k){ var p=k.split('_'), o={r:+p[0],c:+p[1],v:st.pend[k]}, w=dtPlAt(st.res.grid,k); if(w){ o.id=w.a.id; o.rk=w.a.rows.key[w.y]; o.ck=w.a.cols.key[w.x]; } return o; })};
+  var tk='g'+Date.now()+'_'+Math.random().toString(36).slice(2,8), kr=false;
+  st.saving=true; kpiHold(true); dtRender(id);
+  var pl={ref:b.ref,tk:tk,cells:keys.map(function(k){ var p=k.split('_'), o={r:+p[0],c:+p[1],v:st.pend[k]}, w=dtPlAt(st.res.grid,k); if(w){ o.id=w.a.id; o.rk=w.a.rows.key[w.y]; o.ck=w.a.cols.key[w.x]; } return o; })};
   var vars=dvVarsPayload(); if(vars) pl.variables=vars;
   var fl=dfFiltersFor('tc',b.ref); if(fl.length) pl.filters=fl;
   var ax=dfAxisFor('tc',b.ref); if(ax) pl.axis=ax;
+  /* los KPIs se piden en cuanto los datos est\u00E1n grabados, a la vez que se relee la tabla (antes ver\u00EDan lo anterior) */
+  if(KPHOLD) dcall('dt.planSaved',{tk:tk}).then(function(ok){ if(ok&&!kr){ kr=true; kpiReload(); } },function(){});
   dcall('dt.planSave',pl).then(function(r){
+    if(!kr&&kpiDefs().length){ kr=true; kpiReload(); }
     if(DTS[id]!==st) return;
     st.saving=false; st.pend={}; st.res=r; st.status='ready';
     Object.keys(RUNQ).forEach(function(k){ if(k.indexOf(b.ref+'|')===0) delete RUNQ[k]; });
@@ -1869,8 +1880,8 @@ function dtPlSave(id){
     /* lo dem\u00E1s que usa la misma tabla (otra tabla, gr\u00E1ficos, KPIs) se recalcula */
     Object.keys(DTB).forEach(function(k){ if(k!==id&&DTB[k]&&DTB[k].ref===b.ref&&DTS[k]){ dtLoad(k,false); dtRender(k); } });
     Object.keys(DCB).forEach(function(k){ if(DCB[k]&&DCB[k].ref===b.ref&&DCS[k]){ dcLoad(k,false); dcRender(k); } });
-    if(kpiDefs().length) kpiRefresh();
   },function(err){
+    if(!kr){ kr=true; kpiHold(false); }
     if(DTS[id]!==st) return;
     st.saving=false; tuToast((err&&err.message)||'No se ha podido guardar.','bad'); dtRender(id);
   });
@@ -1913,9 +1924,9 @@ function dtRender(id){
   var el=dtEl(id), st=DTS[id], b=DTB[id]; if(!el||!st) return;
   var res=st.res;
   var keep=function(html){
-    var oldW=el.querySelector('.tu-wrap'), sT=oldW?oldW.scrollTop:0, sL=oldW?oldW.scrollLeft:0;
+    var oldW=el.querySelector('.dt-wrap'), sT=oldW?oldW.scrollTop:0, sL=oldW?oldW.scrollLeft:0;
     el.innerHTML=html;
-    var nw=el.querySelector('.tu-wrap'); if(nw){ nw.scrollTop=sT; nw.scrollLeft=sL; }
+    var nw=el.querySelector('.dt-wrap'); if(nw){ nw.scrollTop=sT; nw.scrollLeft=sL; }
   };
   if(st.status==='loading'){
     if(res&&res.grid){
@@ -1935,7 +1946,7 @@ function dtRender(id){
     el.innerHTML=(b.title?'<div class="tu-head"><h3>'+esc(tok(b.title))+'</h3></div>':'')+'<div class="tu-state tu-bad">'+esc(tuErrText(st.err))+'<div class="tu-retry"><button type="button" class="tu-btn" data-dt-act="retry">Reintentar</button></div></div>';
     return;
   }
-  keep(dtTableHtml(b,res,'',st));
+  keep(dtTableHtml(b,res,'',st)); if(st.saving) dtVeil(el,true);   /* guardando: el velo sigue aunque la p\u00E1gina se repinte */
 }
 document.addEventListener('click',function(e){
   var t=e.target; if(!t||!t.closest) return;
@@ -2048,6 +2059,8 @@ var DFS=[], DFV={}, DFM={}, DFD={};
 /* el valor elegido se conserva entre repintados; si cambia el valor inicial en la definici\u00F3n, vuelve a \u00E9l */
 /* valor por defecto de un filtro; en «Campos del eje» (type "axis") es la lista de campos marcados, en JSON */
 function dfDef(f){
+  if(f.type==='switch') return String(f.def||'0');
+  if(f.type==='tree') return Array.isArray(f.def)?'':String(f.def||'');
   if(f.type==='axis') return JSON.stringify(Array.isArray(f.def)?f.def:[]);
   if(f.multi) return JSON.stringify(Array.isArray(f.def)?f.def:(f.def?[f.def]:[]));
   return f.def||'';
@@ -2055,25 +2068,28 @@ function dfDef(f){
 /* valores elegidos en un filtro de varios valores (lista; vac\u00EDa = todos) */
 function dfMultiSel(f){ var a; try{ a=JSON.parse(DFV[f.id]||'[]'); }catch(e){ a=[]; } return Array.isArray(a)?a:[]; }
 /* valor efectivo de un filtro de valores (null = sin filtrar) */
-function dfVal(f){ if(f.multi){ var a=dfMultiSel(f); return a.length?a:null; } var v=DFV[f.id]; return (v===''||v==null)?null:v; }
+function dfVal(f){ if(f.type==='switch'){ var o=swOpt(f).value; return (o===''||o==null)?null:String(o); } if(f.multi&&f.type!=='tree'){ var a=dfMultiSel(f); return a.length?a:null; } var v=DFV[f.id]; return (v===''||v==null)?null:v; }
 function dfInit(){
-  DFS=(SPEC&&SPEC.dracoFilters)||[]; var changed=false;
+  DFS=((SPEC&&SPEC.dracoFilters)||[]).concat(swList()); var changed=false;
+  if(DSNAP&&DSNAP.dfv) Object.keys(DSNAP.dfv).forEach(function(k){ DFV[k]=DSNAP.dfv[k]; DFS.forEach(function(f){ if(f.id===k) DFD[k]=dfDef(f); }); });   /* exportaci\u00F3n: lo que estaba elegido */
   DFS.forEach(function(f){ var d=dfDef(f); if(!Object.prototype.hasOwnProperty.call(DFV,f.id)||DFD[f.id]!==d){ if(DFV[f.id]!==d&&DFD[f.id]!==undefined) changed=true; DFV[f.id]=d; DFD[f.id]=d; } });
   /* en el editor: si cambia el valor efectivo de un filtro, los objetos Draco ya cargados se vuelven a calcular */
   if(changed) setTimeout(function(){ dfApplyVars(); dfReload(); },0);
 }
 function dfReload(){
-  Object.keys(DTB).forEach(function(k){ if(DTS[k]){ dtLoad(k,false); dtRender(k); } });
-  Object.keys(DCB).forEach(function(k){ if(DCS[k]){ dcLoad(k,false); dcRender(k); } });
-  if(kpiDefs().length) kpiRefresh();
+  /* solo lo que cambia: recargar una tabla a la que no afecta el filtro descartar\u00EDa lo que se est\u00E9 planificando en ella */
+  var same=function(b,st){ return !!b&&st.status!=='error'&&st.sig===JSON.stringify([b.ref,dvVarsPayload(),dfFiltersFor('tc',b.ref),dfAxisFor('tc',b.ref)]); };
+  Object.keys(DTB).forEach(function(k){ if(DTS[k]&&!same(DTB[k],DTS[k])){ dtLoad(k,false); dtRender(k); } });
+  Object.keys(DCB).forEach(function(k){ if(DCS[k]&&!same(DCB[k],DCS[k])){ dcLoad(k,false); dcRender(k); } });
+  if(kpiDefs().length){ if(KPV.status==='error') KPV.key=''; kpiEnsure(); if(KPV.status==='loading') setTimeout(update,0); }
 }
 function dfApplyVars(){
-  DFS.forEach(function(f){ if(f.type==='axis'||f.multi) return; var v=DFV[f.id]; (f.vars||[]).forEach(function(n){ n=String(n).toUpperCase(); if(v!==''&&v!=null) PVARS[n]=v; else delete PVARS[n]; }); });
+  DFS.forEach(function(f){ if(f.type==='axis'||(f.multi&&f.type!=='tree')) return; var v=f.type==='switch'?dfVal(f):DFV[f.id]; if(f.type==='tree'&&!dftVal(f).leaf) v=''; (f.vars||[]).forEach(function(n){ n=String(n).toUpperCase(); if(v!==''&&v!=null) PVARS[n]=v; else delete PVARS[n]; }); });
 }
 function dfFiltersFor(kind,id){
   /* o.rep: el filtro solo se aplica a ESE informe de una tabla con informes vinculados */
   var out=[]; DFS.forEach(function(f){ if(f.type==='axis'||!f.dim||!f.attr) return; var v=dfVal(f); if(v===null) return;
-    (f.objs||[]).forEach(function(o){ if(o.k!==kind||o.id!==id) return; var x={dim:f.dim,attr:f.attr,value:v}; if(o.rep) x.rep=o.rep; out.push(x); }); });
+    (f.objs||[]).forEach(function(o){ if(o.k!==kind||o.id!==id) return; var x={dim:f.dim,attr:f.attr,value:v}; if(f.type==='switch') x.over=1; if(f.type==='tree'){ var nd=dftVal(f); if(!nd.leaf){ x.attr=nd.attr; x.value=nd.value; x.tree={hier:f.hier||''}; } } if(o.rep) x.rep=o.rep; out.push(x); }); });
   return out;
 }
 var DFOPEN=null, DFMT={};
@@ -2189,6 +2205,8 @@ function dfSecSpy(){
 function dfLab(f,x){ var M=DFM[f.id], t=f.show&&M&&M.txt&&Object.prototype.hasOwnProperty.call(M.txt,x)?M.txt[x]:''; return !t?x:(f.show==='TEXT'?t:x+' \u00B7 '+t); }
 function dfLoad(f){
   if(!f.cube||!f.dim||DFM[f.id]) return; DFM[f.id]={status:'loading',list:[]};
+  if(f.type==='tree'){ var pt={cube:f.cube,dim:f.dim,hier:f.hier||''}; if(f.show){ pt.text=true; pt.textAttr=f.textAttr||''; }
+    dcall('dt.tree',pt).then(function(T){ var tx={}; T.rows.forEach(function(r){ if(r[1]) tx[r[0]]=r[1]; }); DFM[f.id]={status:'ready',list:[],txt:tx,tree:T}; if(DFOPEN===f.id) dftOpen(f); dfPaint(); },function(){ DFM[f.id]={status:'error',list:[]}; dfPaint(); }); return; }
   var pl={cube:f.cube,dim:f.dim,attr:f.attr}; if(f.show){ pl.text=true; pl.textAttr=f.textAttr||''; }
   dcall('dt.members',pl).then(function(l){ var tx={}; l=(l||[]).map(function(x){ if(x&&typeof x==='object'){ if(x.t) tx[x.v]=x.t; return x.v; } return x; }); DFM[f.id]={status:'ready',list:l,txt:tx}; dfPaint(); },function(){ DFM[f.id]={status:'error',list:[]}; dfPaint(); });
 }
@@ -2204,6 +2222,7 @@ function dfCtl(f){
   var list=(M&&M.list)||[]; if(v&&!f.multi&&list.indexOf(v)<0) list=[v].concat(list);
   var off=(EDIT||!HOSTON)?' disabled title="Funciona en la vista previa, dentro de Draco Planning"':'';
   var hid=dfShown(f)?'':' style="display:none"';
+  if(f.type==='tree') return dftCtl(f,lab,hid,off);
   if(f.multi){
     /* varios valores: desplegable con casillas; se aplica con \u00ABAplicar\u00BB (una sola consulta) */
     var sel=dfMultiSel(f), open=DFOPEN===f.id, temp=open?(DFMT[f.id]||sel):sel;
@@ -2221,7 +2240,7 @@ function dfCtl(f){
   }
   return '<label class="fc"'+hid+'>'+lab+'<select data-df="'+esc(f.id)+'"'+off+'>'+(f.noAll&&v?'':'<option value="">'+(f.noAll?'Elige\u2026':'Todos')+'</option>')+list.map(function(x){ return '<option value="'+esc(x)+'"'+(v===x?' selected':'')+'>'+esc(dfLab(f,x))+'</option>'; }).join('')+'</select></label>';
 }
-function dfChanged(){ return DFS.some(function(f){ return (DFV[f.id]||'')!==dfDef(f); }); }
+function dfChanged(){ return dfBar().some(function(f){ return (DFV[f.id]||'')!==dfDef(f); }); }
 function dfPaint(){ var fb=document.getElementById('fbar'); if(fb) fb.innerHTML=fbarHtml(); }
 function dfSet(id,v){
   DFV[id]=v; dfApplyVars(); dfPaint();
@@ -2231,7 +2250,7 @@ function dfSet(id,v){
 document.addEventListener('change',function(e){ var t=e.target; if(t&&t.hasAttribute&&t.hasAttribute('data-df')&&t.tagName==='SELECT') dfSet(t.getAttribute('data-df'),t.value); });
 document.addEventListener('click',function(e){
   var t=e.target.closest&&e.target.closest('[data-act="dfpill"],[data-act="dfclear"],[data-act="dfaxis"]'); if(!t||t.disabled) return;
-  if(t.getAttribute('data-act')==='dfclear'){ DFS.forEach(function(f){ DFV[f.id]=dfDef(f); }); dfSet(DFS[0]&&DFS[0].id,DFV[DFS[0]&&DFS[0].id]); return; }
+  if(t.getAttribute('data-act')==='dfclear'){ dfBar().forEach(function(f){ DFV[f.id]=dfDef(f); }); dfSet(DFS[0]&&DFS[0].id,DFV[DFS[0]&&DFS[0].id]); return; }
   if(t.getAttribute('data-act')==='dfaxis'){
     /* marca/desmarca un campo del eje (siempre queda al menos uno), respetando el orden configurado */
     var f=DFS.filter(function(x){ return x.id===t.getAttribute('data-df'); })[0]; if(!f) return;
@@ -2242,6 +2261,86 @@ document.addEventListener('click',function(e){
   }
   dfSet(t.getAttribute('data-df'),t.getAttribute('data-v')||'');
 });
+
+/* ---- Interruptor (bloque "dracoSwitch") ----
+   { id, name, title, align, cube, dim, attr, options:[{label,value},{label,value}], def:'0'|'1', vars, objs }. Es un filtro m\u00E1s (misma
+   mec\u00E1nica: variables y \u00ABFiltrar directamente\u00BB), pero se pinta donde est\u00E1 el bloque y no en la barra. En los KPIs sustituye la
+   condici\u00F3n que ya tengan sobre ese campo. En los textos, $$NOMBRE$$ muestra la opci\u00F3n elegida. */
+function swList(){
+  var out=[], seen={}; ((SPEC&&SPEC.sections)||[]).forEach(function(s){ dfWalk(s&&s.blocks,function(b){ if(b.type!=='dracoSwitch'||!b.id||seen[b.id]) return; seen[b.id]=1;
+    out.push({id:'sw:'+b.id,type:'switch',name:b.name||'',cube:b.cube||'',dim:b.dim||'',attr:b.attr||'',options:b.options||[],def:String(b.def||'0'),vars:b.vars||[],objs:b.objs||[]}); }); });
+  return out;
+}
+function dfBar(){ return DFS.filter(function(f){ return f.type!=='switch'; }); }
+function swOpt(f){ return (f.options||[])[+(DFV[f.id]||0)]||(f.options||[])[0]||{label:'',value:''}; }
+function swByName(n){ n=String(n).toUpperCase(); return DFS.filter(function(f){ return f.type==='switch'&&f.name&&String(f.name).toUpperCase()===n; })[0]; }
+function swHtml(b){
+  var f=DFS.filter(function(x){ return x.id==='sw:'+b.id; })[0], cur=f?String(DFV[f.id]||'0'):'0', off=(EDIT||!HOSTON||!f);
+  var name=b.title||'Cambiar vista';
+  if(SLIDES) return '<p class="tu-sub">'+(b.title?esc(tok(b.title))+': ':'')+'<b>'+esc(f?swOpt(f).label:'')+'</b></p>';
+  return '<div class="swt swt-'+(b.align==='left'||b.align==='center'?b.align:'right')+'" data-block="dracoSwitch">'+(b.title?'<span class="swt-l">'+esc(tok(b.title))+'</span>':'')
+    +'<div class="swt-b" role="radiogroup" aria-label="'+esc(name)+'">'+(b.options||[]).map(function(o,i){ var on=String(i)===cur;
+      return '<button type="button" role="radio" aria-checked="'+(on?'true':'false')+'" class="'+(on?'on':'')+'" data-act="swt" data-df="'+esc('sw:'+b.id)+'" data-v="'+i+'"'+(off?' disabled':'')+'>'+esc(o&&o.label||'')+'</button>'; }).join('')+'</div></div>';
+}
+document.addEventListener('click',function(e){
+  var t=e.target.closest&&e.target.closest('[data-act="swt"]'); if(!t||t.disabled) return;
+  var id=t.getAttribute('data-df'), v=t.getAttribute('data-v'); if(String(DFV[id]||'0')===v) return;
+  dfSet(id,v); update();
+});
+/* ---- Filtro \u00ABJerarqu\u00EDa\u00BB (type "tree"): \u00E1rbol de la dimensi\u00F3n, se elige UN nodo o un miembro ----
+   El valor es "ATRIBUTO|valor" (nodo de un nivel) o el id del miembro. Draco convierte el nodo en sus miembros. */
+var DFT={};
+function dftVal(f){ var v=String(DFV[f.id]||''), i=v.indexOf('|'); return i<0?{attr:f.attr,value:v,leaf:true}:{attr:v.slice(0,i),value:v.slice(i+1),leaf:false}; }
+function dftRoot(f){
+  var M=DFM[f.id]; if(!M||!M.tree) return null; if(M.root) return M.root;
+  var T=M.tree, root={ch:[],ix:{}};
+  T.rows.forEach(function(r){ var n=root, p='';
+    T.levels.forEach(function(a,i){ var v=r[i+2]; if(v==='') return; p+='/'+i+':'+v; var c=n.ix[p]; if(!c){ c=n.ix[p]={p:p,l:v,v:a+'|'+v,ch:[],ix:{}}; n.ch.push(c); } n=c; });
+    n.ch.push({p:p+'//'+r[0],l:dfLab(f,r[0]),v:r[0],leaf:true}); });
+  var ord=function(n){ var g=n.ch.filter(function(x){ return !x.leaf; }), l=n.ch.filter(function(x){ return x.leaf; }).sort(function(a,b){ return a.l.localeCompare(b.l,'es',{numeric:true}); }); n.ch=g.concat(l); g.forEach(ord); }; ord(root);
+  return (M.root=root);
+}
+function dftList(f){
+  var R=dftRoot(f), M=DFM[f.id], S=DFT[f.id]||{open:{},q:''}, cur=String(DFV[f.id]||''), q=String(S.q||'').trim().toLowerCase(), n=0, h='';
+  if(!R) return '<p class="dfm-empty">'+(M&&M.status==='error'?'No se ha podido cargar':'Cargando\u2026')+'</p>';
+  if(!R.ch.length) return '<p class="dfm-empty">Sin valores</p>';
+  var row=function(x,d,op){ return '<div class="dft-r'+(x.v===cur?' on':'')+'" style="padding-left:'+(d*16)+'px">'
+      +(x.leaf?'<span class="dft-x"></span>':'<button type="button" class="dft-x'+(op?' open':'')+'" data-act="dft-x" data-df="'+esc(f.id)+'" data-p="'+esc(x.p)+'" aria-label="'+(op?'Contraer ':'Desplegar ')+esc(x.l)+'" aria-expanded="'+(op?'true':'false')+'"></button>')
+      +'<button type="button" class="dft-n'+(x.leaf?'':' dft-g')+'" data-act="dft-pick" data-df="'+esc(f.id)+'" data-v="'+esc(x.v)+'"'+(x.v===cur?' aria-current="true"':'')+'>'+esc(x.l)+'</button></div>'; };
+  var hit=function(x){ if(x.hq===q) return x.hr; x.hq=q; x.hr=x.l.toLowerCase().indexOf(q)>=0||(x.ch||[]).some(hit); return x.hr; };
+  var walk=function(L,d,all){ L.forEach(function(x){ if(n>=400) return; if(q&&!all&&!hit(x)) return; n++;
+      var self=q&&x.l.toLowerCase().indexOf(q)>=0, op=!x.leaf&&(S.open[x.p]!==undefined?S.open[x.p]:(q?!self:false)); h+=row(x,d,op); if(op) walk(x.ch,d+1,all||self); }); };
+  walk(R.ch,0,false);
+  return h?h+(n>=400?'<p class="dfm-empty">Hay m\u00E1s: escribe para buscar.</p>':''):'<p class="dfm-empty">Sin coincidencias</p>';
+}
+/* al abrir se despliega el camino hasta lo elegido (o el primer nivel, si solo hay uno) */
+function dftOpen(f){
+  var S=DFT[f.id]={open:{},q:''}, R=dftRoot(f), cur=String(DFV[f.id]||''); if(!R) return;
+  var find=function(L,tr){ return L.some(function(x){ if(x.v===cur){ tr.forEach(function(p){ S.open[p]=true; }); return true; } return !x.leaf&&find(x.ch,tr.concat(x.p)); }); };
+  if(cur) find(R.ch,[]); if(R.ch.length===1&&!R.ch[0].leaf) S.open[R.ch[0].p]=true;
+}
+function dftRepaint(f){ var l=document.querySelector('.dft-list[data-df="'+f.id+'"]'); if(l) l.innerHTML=dftList(f); }
+function dftCtl(f,lab,hid,off){
+  var x=dftVal(f), open=DFOPEN===f.id, S=DFT[f.id]||{q:''}, txt=x.value===''?'Todos':(x.leaf?dfLab(f,x.value):x.value);
+  return '<div class="fc dfm"'+hid+'>'+lab+'<div class="dfm-w"><button type="button" class="dfm-btn dft-btn'+(x.value!==''?' on':'')+'" data-act="dft-open" data-df="'+esc(f.id)+'" aria-haspopup="true" aria-expanded="'+(open?'true':'false')+'"'+off+'><span>'+esc(txt)+'</span> \u25BE</button>'
+    +(open?'<div class="dfm-pop dft-pop"><input type="search" class="dft-q" data-df="'+esc(f.id)+'" placeholder="Buscar\u2026" aria-label="Buscar en '+esc(f.label||f.attr)+'" value="'+esc(S.q||'')+'">'
+      +(f.noAll?'':'<button type="button" class="dft-n dft-all'+(x.value===''?' on':'')+'" data-act="dft-pick" data-df="'+esc(f.id)+'" data-v="">Todos</button>')
+      +'<div class="dfm-list dft-list" data-df="'+esc(f.id)+'">'+dftList(f)+'</div></div>':'')+'</div></div>';
+}
+document.addEventListener('click',function(e){
+  var t=e.target.closest&&e.target.closest('[data-act="dft-open"],[data-act="dft-x"],[data-act="dft-pick"]'); if(!t||t.disabled) return;
+  var id=t.getAttribute('data-df'), f=DFS.filter(function(x){ return x.id===id; })[0], a=t.getAttribute('data-act'); if(!f) return; e.stopImmediatePropagation();
+  if(a==='dft-x'){ var p=t.getAttribute('data-p'), S=DFT[id]; S.open[p]=!t.classList.contains('open'); dftRepaint(f);
+    [].forEach.call(document.querySelectorAll('.dft-x[data-p]'),function(b){ if(b.getAttribute('data-p')===p) b.focus({preventScroll:true}); }); return; }
+  if(a==='dft-pick'){ var v=t.getAttribute('data-v')||''; DFOPEN=null; if(v===String(DFV[id]||'')) dfPaint(); else dfSet(id,v); dftFocus(id); return; }
+  if(DFOPEN===id){ DFOPEN=null; dfPaint(); dftFocus(id); return; }
+  DFOPEN=id; dftOpen(f); dfPaint();
+  var q=document.querySelector('.dft-q'); if(q) q.focus({preventScroll:true});
+  var on=document.querySelector('.dft-r.on'); if(on){ var L=on.parentNode; L.scrollTop=on.offsetTop-L.offsetTop-80; }
+},true);
+function dftFocus(id){ [].forEach.call(document.querySelectorAll('.dft-btn'),function(b){ if(b.getAttribute('data-df')===id) b.focus({preventScroll:true}); }); }
+document.addEventListener('input',function(e){ var t=e.target; if(!t.classList||!t.classList.contains('dft-q')) return; var id=t.getAttribute('data-df'), f=DFS.filter(function(x){ return x.id===id; })[0]; if(!f) return; DFT[id].q=t.value; DFT[id].open={}; dftRepaint(f); });
+document.addEventListener('keydown',function(e){ if(e.key==='Escape'&&DFOPEN&&e.target.closest&&e.target.closest('.dft-pop')){ var id=DFOPEN; e.stopPropagation(); DFOPEN=null; dfPaint(); dftFocus(id); } });
 
 /* Ejecuci\u00F3n compartida de una Tabla Draco: si una tabla y un gr\u00E1fico (o dos gr\u00E1ficos) del informe usan la misma
    tabla con las mismas variables, la consulta se lanza UNA vez y todos usan el mismo resultado. "forzar" la repite. */
@@ -3050,6 +3149,7 @@ function blockInner(b,id){
       case 'buttons': return '';
       case 'dracoTable': return dtNote(b);
       case 'dracoVar': return dvNote(b);
+      case 'dracoSwitch': return swHtml(b);
       case 'dracoChart': return dcNote(b);
       case 'dracoKpi': return dkHtml(b);
     }
@@ -3156,9 +3256,9 @@ function ctl(f){
 }
 function fbarHtml(){
   var xs=Object.keys(S.x);
-  if(!FS.length&&!SW.length&&!xs.length&&!DFS.length) return '';
-  var dfVis=DFS.filter(dfShown).length;
-  var h='<div class="wrap fbar-in">'+FS.map(ctl).join('')+DFS.map(dfCtl).join('')+((DFS.length&&!dfVis&&!FS.length&&!SW.length)?'<span class="fc" style="font-style:italic">Sin filtros para esta secci\u00F3n</span>':'')+(dfChanged()?'<button class="clear" data-act="dfclear">Quitar filtros</button>':'');
+  if(!FS.length&&!SW.length&&!xs.length&&!dfBar().length) return '';
+  var dfVis=dfBar().filter(dfShown).length;
+  var h='<div class="wrap fbar-in">'+FS.map(ctl).join('')+dfBar().map(dfCtl).join('')+((dfBar().length&&!dfVis&&!FS.length&&!SW.length)?'<span class="fc" style="font-style:italic">Sin filtros para esta secci\u00F3n</span>':'')+(dfChanged()?'<button class="clear" data-act="dfclear">Quitar filtros</button>':'');
   SW.forEach(function(s){ h+='<button class="sw'+(S.sw[s.id]?' on':'')+'" role="switch" aria-checked="'+(S.sw[s.id]?'true':'false')+'" data-act="sw" data-id="'+esc(s.id)+'"><i></i><span>'+esc(s.label)+'</span></button>'; });
   xs.forEach(function(k){ h+='<button class="xtag" data-act="unx" data-dim="'+esc(k)+'">'+esc(dl(k))+': '+esc(S.x[k])+' \u2715</button>'; });
   h+='</div>';
@@ -3182,9 +3282,13 @@ function applyVis(){
 }
 function update(){
   MEMO={}; REPORT.empty=[];
+  var ae=document.activeElement, sw=ae&&ae.getAttribute&&ae.getAttribute('data-act')==='swt'?ae.getAttribute('data-df'):null;   /* el interruptor no pierde el foco al repintarse */
+  var sc={}; [].forEach.call(document.querySelectorAll('.dt[data-dt] .dt-wrap'),function(w){ sc[w.closest('.dt').getAttribute('data-dt')]=[w.scrollTop,w.scrollLeft]; });
   paintAll(); applyVis();
   var fb=document.getElementById('fbar'); if(fb) fb.innerHTML=fbarHtml();
   tuMountAll(); dcRefit();
+  if(sw) [].forEach.call(document.querySelectorAll('[data-act="swt"].on'),function(n){ if(n.getAttribute('data-df')===sw) n.focus({preventScroll:true}); });
+  Object.keys(sc).forEach(function(k){ var w=document.querySelector('.dt[data-dt="'+k+'"] .dt-wrap'); if(w){ w.scrollTop=sc[k][0]; w.scrollLeft=sc[k][1]; } });   /* las tablas no pierden su desplazamiento */
 }
 /* Logo del men\u00FA (SPEC.nav.logo = URL de una imagen). Sin logo, o si la imagen no carga, se ve la inicial de la marca.
    Marca con la forma "Empresa \u00B7 Aplicaci\u00F3n": son dos textos, y con logo solo se escribe el segundo (el logo ya dice la empresa).
@@ -3244,7 +3348,7 @@ function build(){
   var navCls='nav'+(ntone?' nav-t-'+ntone+((ntone==='dark'||(ntone==='brand'&&non==='#fff'))?' nav-t-on tone-dark':(ntone==='brand'?' nav-t-on':'')):'');
   var navH='<header class="'+navCls+'"'+(ntone==='dark'||ntone==='brand'?' style="--nav-on:'+non+'"':'')+' data-section="nav"><div class="wrap nav-in">'+logoHtml(nav,name)+'<nav class="nav-links">'+(nav.links||[]).map(function(l){ return l.target?'<a data-nav="'+esc(l.target)+'" href="#'+esc(l.target)+'">'+esc(l.label)+'</a>':'<a class="nolink">'+esc(l.label)+'</a>'; }).join('')+'</nav>'+'<div class="nav-end">'+(SPEC.export===false?'':'<div class="xwrap"><button class="xbtn" data-act="xmenu" aria-haspopup="true">Exportar \u25BE</button><div class="xmenu" hidden><button data-act="xpdf">PDF \u00B7 16:9</button><button data-act="xpptx">PowerPoint \u00B7 .pptx</button></div></div>')+(nav.cta?'<a class="btn btn-primary" href="#'+esc(nav.cta.target)+'">'+esc(nav.cta.label)+'</a>':'')+((nav.links||[]).length?'<button type="button" class="nav-bg" data-act="navmenu" aria-label="Men\u00FA" aria-expanded="false">\u2630</button>':'')+'</div></div></header>';
   dfInit(); dfApplyVars();
-  var hasBar=FS.length||SW.length||DFS.length, secs='', foot='', placed=false;
+  var hasBar=FS.length||SW.length||dfBar().length, secs='', foot='', placed=false;
   SPEC.sections.forEach(function(s,i){
     if(s.type==='footer'){ foot+=sectionHtml(s,i); return; }
     secs+=sectionHtml(s,i);
@@ -4313,6 +4417,15 @@ tr[data-act="cross"]{cursor:pointer}tr[data-act="cross"]:hover td{background:col
 .dfm-pop{position:absolute;top:calc(100% + 4px);left:0;z-index:60;min-width:220px;max-width:340px;background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 18px 40px -18px rgba(15,23,42,.4);padding:8px}
 .dfm-list{max-height:260px;overflow:auto;display:flex;flex-direction:column}.dfm-list label{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;font-size:13.5px;color:var(--ink);cursor:pointer}.dfm-list label:hover{background:var(--bg)}
 .dfm-act{display:flex;justify-content:flex-end;gap:6px;border-top:1px solid var(--line);margin-top:6px;padding-top:8px}.dfm-act button{font:inherit;font-size:13px;font-weight:600;padding:5px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}.dfm-act button.pri{background:var(--brand);border-color:var(--brand);color:#fff}
+.swt{display:flex;align-items:center;gap:10px}.swt-right{justify-content:flex-end}.swt-center{justify-content:center}.swt-l{font-size:12.5px;font-weight:500;color:var(--muted)}
+.swt-b{display:inline-flex;background:var(--tint,var(--bg));border:1px solid var(--line);border-radius:999px;padding:3px;gap:2px}
+.swt-b button{font:inherit;font-size:13px;font-weight:600;line-height:1.3;color:var(--text);background:transparent;border:0;border-radius:999px;padding:6px 16px;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
+.swt-b button:hover:not(.on){color:var(--ink)}.swt-b button.on{background:var(--brand);color:#fff}.swt-b button:disabled{cursor:default}.swt-b button:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.dft-btn{max-width:260px;display:inline-flex;align-items:center;justify-content:space-between;gap:6px}.dft-btn>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dft-pop{width:330px}.dft-q{width:100%;box-sizing:border-box;font:inherit;font-size:13.5px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:7px 10px;margin-bottom:6px}
+.dft-q:focus{outline:2px solid color-mix(in srgb,var(--brand) 50%,transparent);border-color:var(--brand)}.dft-list{max-height:320px}.dft-r{display:flex;align-items:center;border-radius:6px;flex:none}.dft-r:hover{background:var(--bg)}
+.dft-x{flex:none;width:24px;height:28px;border:0;background:none;padding:0;position:relative;cursor:pointer;color:var(--muted)}span.dft-x{cursor:default}button.dft-x::before{content:"";position:absolute;left:8px;top:10px;width:6px;height:6px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .12s}button.dft-x.open::before{transform:rotate(45deg);top:9px}
+.dft-n{flex:1;min-width:0;text-align:left;font:inherit;font-size:13.5px;color:var(--ink);background:none;border:0;border-radius:6px;padding:5px 6px;cursor:pointer;white-space:normal;overflow-wrap:anywhere}.dft-g{font-weight:600}.dft-r.on .dft-n,.dft-all.on{color:var(--brand);font-weight:700}.dft-all{display:block;width:100%}
 .dfm-empty{margin:4px 6px;font-size:13px;color:var(--muted)}
 [data-hid]{opacity:.42;outline:1.5px dashed var(--muted);outline-offset:4px}
 .btng{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
@@ -4873,6 +4986,7 @@ function validate(spec){
       if(k.scale!==undefined&&['','K','M'].indexOf(k.scale)<0) e.push(p+': "scale" debe ser "K" o "M".');
     });
   }
+  (function sw(o){ if(!o||typeof o!=='object') return; if(o.type==='dracoSwitch'&&o.name) kpiNames[String(o.name).toUpperCase()]=1; Object.keys(o).forEach(function(k){ sw(o[k]); }); })(spec.sections);
   if(spec.dracoNew!==undefined||spec.dracoKpisNew!==undefined){
     var used=(JSON.stringify(spec).match(/"new:[^"]+"/g)||[]).map(function(x){ return x.slice(5,-1); });
     used.forEach(function(k){ if(!nk2[k]) e.push('Se usa "new:'+k+'" pero no est\u00E1 definida en "dracoNew" ni en "dracoKpisNew".'); });
@@ -4884,7 +4998,7 @@ function validate(spec){
     if(!Array.isArray(spec.dracoFilters)) e.push('"dracoFilters" debe ser una lista.');
     else spec.dracoFilters.forEach(function(f,i){ var p='dracoFilters['+i+']';
       if(!f||!f.id) e.push(p+': falta "id".');
-      else if(f.type&&['select','pills','chips','axis'].indexOf(f.type)<0) e.push(p+': "type" debe ser select, pills, chips o axis.');
+      else if(f.type&&['select','pills','chips','tree','axis'].indexOf(f.type)<0) e.push(p+': "type" debe ser select, pills, chips, tree o axis.');
       else if(f.type==='axis'){
         if(f.axisFields!==undefined&&!Array.isArray(f.axisFields)) e.push(p+': "axisFields" debe ser una lista.');
         else if(!(f.axisFields||[]).length) w.push(p+': a\u00F1ade los campos que se podr\u00E1n elegir.');
@@ -5015,6 +5129,12 @@ function validate(spec){
       if(b.ref!==undefined&&typeof b.ref!=='string') e.push(p+': "ref" debe ser texto.');
       if(b.kind&&KINDS.indexOf(b.kind)<0) e.push(p+': "kind" debe ser uno de '+KINDS.join(', ')+'.');
       if(!b.ref) w.push(p+': elige la Tabla Draco del gr\u00E1fico en sus propiedades.');
+    }
+    if(b.type==='dracoSwitch'){
+      if(!b.id) e.push(p+': falta "id".');
+      if(!Array.isArray(b.options)||b.options.length<2||b.options.some(function(o){ return !o||typeof o!=='object'; })) e.push(p+': "options" debe ser una lista de dos opciones {label, value}.');
+      if(b.name&&!/^[A-Z][A-Z0-9_]{0,39}$/.test(b.name)) w.push(p+': el nombre del interruptor debe ir en may\u00FAsculas, sin espacios ni acentos (se usa como $$NOMBRE$$).');
+      if(!b.dim||!((b.objs||[]).length+(b.vars||[]).length)) w.push(p+': elige el campo que cambia el interruptor y a qu\u00E9 afecta.');
     }
     if(b.type==='dracoVar'){
       if(b.refs!==undefined&&!Array.isArray(b.refs)) e.push(p+': "refs" debe ser una lista.');
@@ -5733,6 +5853,7 @@ function edBlock(r){
   else if(b.type==='buttons') h=edBtns(b);
   else if(b.type==='dracoTable') h=edDT(b);
   else if(b.type==='dracoVar') h=edDV(b);
+  else if(b.type==='dracoSwitch') h=edSW(b);
   else if(b.type==='dracoChart') h=edDC(b);
   else if(b.type==='dracoKpi') h=edDK(b);
   else if(b.type==='group'){
@@ -5920,6 +6041,7 @@ function edTemplate(type){
     case 'dracoChart': return {type:'dracoChart',title:'',ref:'',refName:'',kind:'bar',seriesIn:'cols',rows:'all'};
     case 'group': return {type:'group',title:'',layout:'grid',cols:[1,1],blocks:[]};
     case 'dracoKpi': return {type:'dracoKpi',title:'',show:[]};
+    case 'dracoSwitch': return {type:'dracoSwitch',id:swUid(),title:'',align:'right',cube:'',dim:'',attr:'',options:[{label:'Opci\u00F3n 1',value:''},{label:'Opci\u00F3n 2',value:''}],def:'0',vars:[],objs:[]};
     case 'dracoVar': return {type:'dracoVar',title:'',cube:'',dim:'',attr:'',variable:'',refs:[],defaultValue:''};
     case 'text': return {type:'text',title:'Nuevo texto',body:'Escribe aqu\u00ED tu texto. Puedes usar **negrita**'+(m0?' y cifras vivas como {'+m0+'}':'')+'.'};
     case 'callout': return {type:'callout',title:'Aviso',body:'Texto destacado.'};
@@ -6093,7 +6215,7 @@ function edOp(op,dir){
   var r=edResolve(edSel); if(!r||!r.list) return; var list=r.list, i=r.idx, hint=''; edPrevSel=edSel;
   if(op==='mv'){ var j=i+dir; if(j<0||j>=list.length) return; var t=list[i]; list[i]=list[j]; list[j]=t; i=j; edSel=selFor(r,i); }
   else if(op==='dup'){
-    var cp=JSON.parse(JSON.stringify(list[i])); if(r.kind==='section') cp.id=uniqueSecId(cp.id);
+    var cp=JSON.parse(JSON.stringify(list[i])); if(r.kind==='section') cp.id=uniqueSecId(cp.id); swReId(cp);
     list.splice(i+1,0,cp); i=i+1; edSel=selFor(r,i);
   } else if(op==='del'){
     if((r.kind==='kpi'||r.kind==='section')&&list.length<=1) return;
@@ -6716,7 +6838,7 @@ function palTemplate(id){
     case 'footer': return {id:'',type:'footer',text:'Mi organización',links:[]};
     case 'section': case 'faq': case 'cta': case 'popup': case 'drawer': return edTemplate(id);
     case 'tabs': return {type:'tabs',title:'Pestañas',tabs:[{label:'Pestaña 1',blocks:[edTemplate('text')]},{label:'Pestaña 2',blocks:[edTemplate('text')]}]};
-    case 'text': case 'callout': case 'cards': case 'kpis': case 'table': case 'tableUpdate': case 'flowRun': case 'buttons': case 'dracoTable': case 'dracoVar': case 'dracoChart': case 'group': case 'dracoKpi': return edTemplate(id);
+    case 'text': case 'callout': case 'cards': case 'kpis': case 'table': case 'tableUpdate': case 'flowRun': case 'buttons': case 'dracoTable': case 'dracoVar': case 'dracoSwitch': case 'dracoChart': case 'group': case 'dracoKpi': return edTemplate(id);
     default: { var c=edTemplate('chart'), k=id.split(':')[1]; if(c){ if(isLitChart(c)) edConvertLit(c,k); else edConvert(c,k); } return c; }
   }
 }
@@ -6726,8 +6848,8 @@ function palRender(){
     var closed=!!sbState.groups[g.g];
     h+='<div class="pal-g"><button class="pal-gh" data-pg="'+esc(g.g)+'" aria-expanded="'+(!closed)+'"><span class="chev">'+(closed?'▸':'▾')+'</span>'+esc(g.g)+'</button>';
     if(!closed) h+='<div class="pal-grid">'+g.items.map(function(it){
-      var off=(it.id==='nav')||(it.id==='hero'&&has('hero'))||(it.id==='footer'&&has('footer'))||(it.id==='tableUpdate'&&!HOSTED)||(it.id==='flowRun'&&!HOSTED)||(it.id==='dracoTable'&&!HOSTED)||(it.id==='dracoVar'&&!HOSTED)||(it.id==='dracoChart'&&!HOSTED)||(it.id==='dracoKpi'&&!HOSTED);
-      return '<button class="pal-it" data-pal="'+esc(it.id)+'" draggable="'+(off?'false':'true')+'"'+(off?' disabled':'')+' title="'+esc(it.t+(off?((it.id==='tableUpdate'||it.id==='flowRun'||it.id==='dracoTable'||it.id==='dracoVar'||it.id==='dracoChart'||it.id==='dracoKpi')?' (solo disponible dentro de Draco Planning)':' (ya existe en la página)'):''))+'">'+ico(it.i,22)+'<span>'+esc(it.l)+'</span></button>';
+      var off=(it.id==='nav')||(it.id==='hero'&&has('hero'))||(it.id==='footer'&&has('footer'))||(it.id==='tableUpdate'&&!HOSTED)||(it.id==='flowRun'&&!HOSTED)||(it.id==='dracoTable'&&!HOSTED)||(it.id==='dracoVar'&&!HOSTED)||(it.id==='dracoSwitch'&&!HOSTED)||(it.id==='dracoChart'&&!HOSTED)||(it.id==='dracoKpi'&&!HOSTED);
+      return '<button class="pal-it" data-pal="'+esc(it.id)+'" draggable="'+(off?'false':'true')+'"'+(off?' disabled':'')+' title="'+esc(it.t+(off?((it.id==='tableUpdate'||it.id==='flowRun'||it.id==='dracoTable'||it.id==='dracoVar'||it.id==='dracoSwitch'||it.id==='dracoChart'||it.id==='dracoKpi')?' (solo disponible dentro de Draco Planning)':' (ya existe en la página)'):''))+'">'+ico(it.i,22)+'<span>'+esc(it.l)+'</span></button>';
     }).join('')+'</div>';
     h+='</div>';
   });
@@ -6740,7 +6862,7 @@ var BLn={kpis:'Cifras',chart:'Gráfico',table:'Tabla',text:'Texto',callout:'Avis
 var BIc={kpis:'kpis',table:'table',text:'text',callout:'callout',cards:'cards',tabs:'tabs'};
 function snip(t,n){ t=String(t==null?'':t).replace(/\s+/g,' ').trim(); return t.length>n?t.slice(0,n-1)+'…':t; }
 function chartIc(b){ return {line:'chart-line',bar:'chart-bar',hbar:'chart-hbar',donut:'chart-donut',funnel:'chart-funnel'}[b.kind]||'chart-line'; }
-function blockSub(b){ if(b.type==='dracoVar') return b.variable?('$'+b.variable+'$'):(b.title||''); if(b.type==='buttons') return (b.items||[]).map(function(x){ return x.label; }).join(' \u00B7 ');
+function blockSub(b){ if(b.type==='dracoSwitch') return (b.options||[]).map(function(x){ return x&&x.label; }).join(' / '); if(b.type==='dracoVar') return b.variable?('$'+b.variable+'$'):(b.title||''); if(b.type==='buttons') return (b.items||[]).map(function(x){ return x.label; }).join(' \u00B7 ');
   if(b.type==='tableUpdate'||b.type==='flowRun'||b.type==='dracoTable'||b.type==='dracoChart') return b.refName||b.title||''; return b.title||b.body||(b.items&&b.items[0]&&(b.items[0].title||b.items[0].label))||''; }
 function rowsOf(blocks,n){
   var rows=[], cur=[], used=0;
@@ -6916,7 +7038,7 @@ function crumbText(){
 function edAfterSync(){ var c=$('inspCrumb'); if(c) c.textContent=crumbText(); treeRender(); }
 function edAfterRender(){
   var c=$('inspCrumb'); if(c) c.textContent=crumbText();
-  treeRender(); edFocusField(); if(typeof tuAfterRender==='function') tuAfterRender(); if(typeof flAfterRender==='function') flAfterRender(); if(typeof dtAfterRender==='function') dtAfterRender(); if(typeof dvAfterRender==='function') dvAfterRender(); if(typeof dcAfterRender==='function') dcAfterRender(); if(typeof dfAfterRender==='function') dfAfterRender();
+  treeRender(); edFocusField(); if(typeof tuAfterRender==='function') tuAfterRender(); if(typeof flAfterRender==='function') flAfterRender(); if(typeof dtAfterRender==='function') dtAfterRender(); if(typeof dvAfterRender==='function') dvAfterRender(); if(typeof swAfterRender==='function') swAfterRender(); if(typeof dcAfterRender==='function') dcAfterRender(); if(typeof dfAfterRender==='function') dfAfterRender();
 }
 
 /* ---------- acciones sobre nodos ---------- */
@@ -7687,15 +7809,15 @@ function dfManager(){
 }
 function edDF(f,i){
   var h=gText('Etiqueta','label',f.label,'Por ejemplo: Versi\u00F3n')
-    +gSel('Tipo de control','type',f.type||'select',[['select','Desplegable'],['pills','Pastillas'],['chips','Chips'],['axis','Campos del eje (elige qu\u00E9 campos se ven)']])
-    +(f.type==='axis'?'':gSel('Valores','multi',f.multi?'1':'',[['','Uno'],['1','Varios (solo filtra: no da valor a variables)']])
+    +gSel('Tipo de control','type',f.type||'select',[['select','Desplegable'],['pills','Pastillas'],['chips','Chips'],['tree','Jerarqu\u00EDa (\u00E1rbol, se elige uno)'],['axis','Campos del eje (elige qu\u00E9 campos se ven)']])
+    +(f.type==='axis'?'':(f.type==='tree'?'':gSel('Valores','multi',f.multi?'1':'',[['','Uno'],['1','Varios (solo filtra: no da valor a variables)']]))
       +gSel('Qu\u00E9 se ve','show',f.show||'',[['','ID'],['TEXT','Texto'],['ID_TEXT','ID y texto']])
       +gSel('Opci\u00F3n \u00ABTodos\u00BB','noAll',f.noAll?'1':'',[['','S\u00ED: quita este filtro y queda el de la tabla'],['1','No: siempre hay un valor elegido']]));
   if(!HOSTED) return h+edNote('El campo y los v\u00EDnculos se configuran dentro de Draco Planning.');
   return h+'<div id="dfBox"><p class="insp-hint">Cargando\u2026</p></div>'
     +'<button class="btn small" data-df-del="'+i+'" type="button" style="margin-top:10px">Borrar el filtro</button>';
 }
-function dfSelObj(){ var r=edResolve(edSel); return (r&&r.kind==='df')?r.obj:null; }
+function dfSelObj(){ var r=edResolve(edSel); return (r&&(r.kind==='df'||(r.kind==='block'&&r.obj&&r.obj.type==='dracoSwitch')))?r.obj:null; }
 function dfAfterRender(){
   if(!HOSTED) return; var f=dfSelObj(); if(!f||!$('dfBox')) return;
   var key=JSON.stringify(edSel), still=function(){ return JSON.stringify(edSel)===key; };
@@ -7703,7 +7825,8 @@ function dfAfterRender(){
   var pC=DFE.cubes?Promise.resolve(DFE.cubes):dtCall('dt.cubes').then(function(l){ DFE.cubes=l; return l; });
   var pF=f.cube?(DFE.fields[f.cube]?Promise.resolve(DFE.fields[f.cube]):dtCall('dt.fields',{cube:f.cube}).then(function(l){ DFE.fields[f.cube]=l; return l; })):Promise.resolve([]);
   var mk=f.cube+'|'+f.dim+'|'+f.attr+(f.show?'|T|'+(f.textAttr||''):'');
-  var pM=(f.cube&&f.dim)?(DFE.members[mk]?Promise.resolve(DFE.members[mk]):dtCall('dt.members',{cube:f.cube,dim:f.dim,attr:f.attr,text:!!f.show,textAttr:f.textAttr||''}).then(function(l){ DFE.members[mk]=l; return l; },function(){ return []; })):Promise.resolve([]);
+  if(f.type==='tree') mk='ARBOL|'+f.cube+'|'+f.dim+'|'+(f.hier||'')+(f.show?'|T|'+(f.textAttr||''):'');
+  var pM=(f.cube&&f.dim)?(DFE.members[mk]?Promise.resolve(DFE.members[mk]):(f.type==='tree'?dtCall('dt.tree',{cube:f.cube,dim:f.dim,hier:f.hier||'',text:!!f.show,textAttr:f.textAttr||''}):dtCall('dt.members',{cube:f.cube,dim:f.dim,attr:f.attr,text:!!f.show,textAttr:f.textAttr||''})).then(function(l){ DFE.members[mk]=l; return l; },function(){ return []; })):Promise.resolve([]);
   var pV=(DFE.vars&&DFE.varsKey===rk)?Promise.resolve(DFE.vars):(refs.length?dtCall('dt.varsFor',{refs:refs}):Promise.resolve([])).then(function(l){ DFE.vars=l; DFE.varsKey=rk; return l; });
   /* informes de cada tabla (principal y vinculados): un filtro puede ir solo a uno de ellos */
   DFE.reps=DFE.reps||{};
@@ -7717,27 +7840,46 @@ function dfPaintBox(f,cubes,fields,members,vars){
   var h='<label class="ef"><span>Cubo o modelo</span><select data-dfcube>'+opt('','\u2014 elige un cubo o modelo \u2014',!f.cube)+cubeOpts(cubes,f.cube,opt)+'</select></label>';
   if(f.cube){ var fk=f.dim?(f.dim+'|'+f.attr):''; h+='<label class="ef"><span>Campo (dimensi\u00F3n \u00B7 atributo)</span><select data-dffield>'+opt('','\u2014 elige un campo \u2014',!fk)+(fields||[]).map(function(x){ var k=x.dim+'|'+x.attr; return opt(k,x.label,k===fk); }).join('')+'</select></label>'; }
   if(f.dim&&f.show) h+='<label class="ef"><span>Columna del texto</span><select data-dftext>'+opt('','Autom\u00E1tica (la de la dimensi\u00F3n)',!f.textAttr)+(fields||[]).filter(function(x){ return x.dim===f.dim&&x.attr!==f.attr; }).map(function(x){ return opt(x.attr,x.attr,x.attr===f.textAttr); }).join('')+'</select></label>';
-  if(f.dim) h+='<label class="ef"><span>Valor inicial</span><select data-dfdef>'+opt('','Todos (sin filtrar)',!f.def)+(members||[]).slice(0,2000).map(function(v){ var t=''; if(v&&typeof v==='object'){ t=v.t; v=v.v; } return opt(v,!t?v:(f.show==='TEXT'?t:v+' \u00B7 '+t),v===f.def); }).join('')+'</select></label>';
-  if(f.multi){ h+='<div class="insp-sec">Vincular a variables</div><p class="insp-hint">Con varios valores el filtro solo filtra directamente: no da valor a variables.</p>'; }
+  var TR=(f.type==='tree'&&members&&members.rows)?members:null;
+  if(f.type==='tree'&&f.dim){
+    if(TR&&TR.hiers.length) h+='<label class="ef"><span>Jerarqu\u00EDa</span><select data-dfhier>'+opt('','Autom\u00E1tica ('+TR.hiers[0]+')',!f.hier)+TR.hiers.map(function(x){ return opt(x,x,x===f.hier); }).join('')+'</select></label>';
+    else if(TR) h+='<p class="insp-hint">'+(TR.levels.length?'La dimensi\u00F3n no tiene jerarqu\u00EDa en el cubo: se usan sus niveles ('+esc(TR.levels.join(', '))+').':'La dimensi\u00F3n no tiene jerarqu\u00EDa en el cubo: saldr\u00E1 como una lista.')+'</p>';
+    else h+='<p class="insp-hint">No se ha podido leer la jerarqu\u00EDa de esta dimensi\u00F3n.</p>';
+    members=TR?dfTreeOpts(TR,f):[];
+  }
+  if(f.dim) h+='<label class="ef"><span>Valor inicial</span><select data-dfdef>'+opt('','Todos (sin filtrar)',!f.def)+(members||[]).slice(0,3000).map(function(v){ var t=''; if(v&&v.node) return opt(v.node,v.l,v.node===f.def); if(v&&typeof v==='object'){ t=v.t; v=v.v; } return opt(v,!t?v:(f.show==='TEXT'?t:v+' \u00B7 '+t),v===f.def); }).join('')+'</select></label>';
+  el.innerHTML=h+dfLinkBox(f,vars);
+}
+/* a qu\u00E9 afecta un filtro o un interruptor: variables, tablas, gr\u00E1ficos y KPIs */
+function dfLinkBox(f,vars){
+  var h='', sw=f.type==='dracoSwitch', multi=f.multi&&f.type!=='tree';
+  if(multi){ h+='<div class="insp-sec">Vincular a variables</div><p class="insp-hint">Con varios valores el filtro solo filtra directamente: no da valor a variables.</p>'; }
   /* Vincular a variables: TODAS las del informe (tablas y gr\u00E1ficos + KPIs) */
   var vm={}; (vars||[]).forEach(function(v){ vm[v.name]={name:v.name,info:(v.dim||'')+' \u00B7 '+(v.attr||''),uso:(v.tablas||[]).join(', ')}; });
   dkList().forEach(function(k){ Object.keys(k.vars||{}).forEach(function(n){ var o=vm[n]||(vm[n]={name:n,info:'',uso:''}); o.uso=(o.uso?o.uso+', ':'')+'KPI '+(k.label||k.name); }); });
   var vl=Object.keys(vm).sort(), sel=(f.vars||[]).map(function(x){ return String(x).toUpperCase(); });
-  if(!f.multi) h+='<div class="insp-sec">Vincular a variables</div>'+(vl.length?vl.map(function(n){ var o=vm[n]; return '<label class="df-chk"><input type="checkbox" data-dfvar="'+esc(n)+'"'+(sel.indexOf(n)>=0?' checked':'')+'><span><b>$'+esc(n)+'$</b>'+(o.info?' <i>'+esc(o.info)+'</i>':'')+(o.uso?'<br><small>'+esc(o.uso)+'</small>':'')+'</span></label>'; }).join('')
+  if(!multi) h+='<div class="insp-sec">Vincular a variables</div>'+(vl.length?vl.map(function(n){ var o=vm[n]; return '<label class="df-chk"><input type="checkbox" data-dfvar="'+esc(n)+'"'+(sel.indexOf(n)>=0?' checked':'')+'><span><b>$'+esc(n)+'$</b>'+(o.info?' <i>'+esc(o.info)+'</i>':'')+(o.uso?'<br><small>'+esc(o.uso)+'</small>':'')+'</span></label>'; }).join('')
     :'<p class="insp-hint">Ninguna Tabla, Gr\u00E1fico o KPI Draco de este informe usa variables.</p>');
   /* Filtrar directamente: tablas, gr\u00E1ficos y KPIs */
   var has=function(k,id,rep){ return (f.objs||[]).some(function(o){ return o.k===k&&o.id===id&&(rep?o.rep===rep:!o.rep); }); };
   var anyRep=function(id){ return (f.objs||[]).some(function(o){ return o.k==='tc'&&o.id===id&&o.rep; }); };
   var objs=dfObjects(), ks=dkList();
-  h+='<div class="insp-sec">Filtrar directamente</div><p class="insp-hint">A lo marcado se le a\u00F1ade la condici\u00F3n <b>'+esc((f.attr||'campo')+' = valor elegido')+'</b> (si su cubo tiene ese campo).</p>'
+  h+='<div class="insp-sec">Filtrar directamente</div><p class="insp-hint">A lo marcado se le '+(sw?'pone':'a\u00F1ade')+' la condici\u00F3n <b>'+esc((f.attr||'campo')+' = valor elegido')+'</b> (si su cubo tiene ese campo).'+(sw?' Si ya filtraba por ese campo, la sustituye.':'')+'</p>'
     +(objs.length||ks.length?'':'<p class="insp-hint">Este informe no tiene Tablas, Gr\u00E1ficos ni KPIs Draco.</p>')
     +objs.map(function(o){ var R=(DFE.reps&&DFE.reps[o.id])||[];
       var hh='<label class="df-chk"><input type="checkbox" data-dfobj="tc" data-id="'+esc(o.id)+'"'+(has('tc',o.id)?' checked':'')+'><span>'+esc(Object.keys(o.kinds).join(' y '))+': <b>'+esc(o.name)+'</b>'+(R.length>1?' <i>(todos sus informes)</i>':'')+'</span></label>';
       /* tabla con informes vinculados: tambi\u00E9n se puede aplicar a uno solo */
       if(R.length>1) hh+=R.map(function(r,ri){ return '<label class="df-chk" style="margin-left:22px"><input type="checkbox" data-dfobj="tc" data-id="'+esc(o.id)+'" data-rep="'+esc(r.id)+'"'+(has('tc',o.id,r.id)?' checked':'')+'><span>'+(r.main?'Principal':'Vinculado '+ri)+' \u00B7 '+esc(r.name)+'</span></label>'; }).join('');
       return hh; }).join('')
-    +ks.map(function(k){ return '<label class="df-chk"><input type="checkbox" data-dfobj="kpi" data-id="'+esc(k.id)+'"'+(has('kpi',k.id)?' checked':'')+'><span>KPI: <b>'+esc(k.label||k.name)+'</b></span></label>'; }).join('');
-  el.innerHTML=h;
+    +ks.map(function(k){ return '<label class="df-chk"><input type="checkbox" data-dfobj="kpi" data-id="'+esc(k.id)+'"'+(has('kpi',k.id)?' checked':'')+(k.calc?' disabled':'')+'><span>KPI: <b>'+esc(k.label||k.name)+'</b>'+(k.calc?' <i>(calculado: cambia con los KPIs que usa)</i>':'')+'</span></label>'; }).join('');
+  return h;
+}
+/* valores de un \u00E1rbol para un desplegable, con sangr\u00EDa por nivel */
+function dfTreeOpts(T,f){
+  var out=[], seen={}; T.rows.forEach(function(r){ var p='', d=0;
+    T.levels.forEach(function(a,i){ var v=r[i+2]; if(v==='') return; p+='/'+i+':'+v; if(!seen[p]){ seen[p]=1; out.push({node:a+'|'+v,l:new Array(d+1).join('\u00A0\u00A0\u00A0')+v}); } d++; });
+    out.push({node:r[0],l:new Array(d+1).join('\u00A0\u00A0\u00A0')+(f.show&&r[1]?(f.show==='TEXT'?r[1]:r[0]+' \u00B7 '+r[1]):r[0])}); });
+  return out;
 }
 function dfUpd(fn){ var f=dfSelObj(); if(!f) return; edPrevSel=edSel; fn(f); edSync(true); }
 /* ---- Filtro «Campos del eje» (type "axis"): campos ofrecidos en orden, los marcados por defecto, eje y objetos ---- */
@@ -7780,8 +7922,9 @@ $('inspBody').addEventListener('click',function(e){
 $('inspBody').addEventListener('change',function(e){
   var t=e.target;
   if(t.hasAttribute('data-dfcube')) return dfUpd(function(f){ f.cube=t.value; f.dim=''; f.attr=''; f.def=''; edRender(); });
-  if(t.hasAttribute('data-dffield')) return dfUpd(function(f){ var p=t.value.split('|'); f.dim=p[0]||''; f.attr=p[1]||''; f.def=''; delete f.textAttr; if(!f.label||f.label==='Filtro') f.label=(p[1]||'Filtro'); edRender(); });
+  if(t.hasAttribute('data-dffield')) return dfUpd(function(f){ var p=t.value.split('|'); f.dim=p[0]||''; f.attr=p[1]||''; f.def=''; delete f.textAttr; delete f.hier; if(!f.label||f.label==='Filtro') f.label=(p[1]||'Filtro'); edRender(); });
   if(t.hasAttribute('data-dftext')) return dfUpd(function(f){ if(t.value) f.textAttr=t.value; else delete f.textAttr; edRender(); });
+  if(t.hasAttribute('data-dfhier')) return dfUpd(function(f){ if(t.value) f.hier=t.value; else delete f.hier; f.def=''; edRender(); });
   if(t.hasAttribute('data-dfdef')) return dfUpd(function(f){ f.def=t.value; });
   if(t.hasAttribute('data-dfvar')) return dfUpd(function(f){ var n=t.getAttribute('data-dfvar'); f.vars=(f.vars||[]).filter(function(x){ return String(x).toUpperCase()!==n; }); if(t.checked) f.vars.push(n); });
   if(t.hasAttribute('data-dfobj')) return dfUpd(function(f){ var k=t.getAttribute('data-dfobj'), id=t.getAttribute('data-id'), rep=t.getAttribute('data-rep')||'';
@@ -8065,6 +8208,68 @@ IC['draco-var']='<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M15 1
   g.items.splice(i+1,0,{id:'dracoVar',l:'Selector de variable',i:'draco-var',t:'Desplegable con los valores de un campo que da valor a una variable ($NOMBRE$) de las Tablas Draco del informe: al cambiarlo se recargan las tablas que la usan. Solo disponible dentro de Draco Planning.'});
 })();
 var DVV={cubes:null,fields:{},vars:null,varsKey:''};
+/* ---- Interruptor (bloque dracoSwitch): dos opciones que cambian el valor de un campo en lo que se marque ---- */
+BLOCK_TYPES.push('dracoSwitch'); BLOCK_LABEL.dracoSwitch='Interruptor'; BLn.dracoSwitch='Interruptor'; BIc.dracoSwitch='draco-switch';
+IC['draco-switch']='<rect x="2" y="7" width="20" height="10" rx="5"/><circle cx="7" cy="12" r="2.6"/>';
+(function(){
+  var g=PAL.filter(function(x){ return x.g==='Datos'; })[0], i=g.items.map(function(x){ return x.id; }).indexOf('dracoVar');
+  g.items.splice(i+1,0,{id:'dracoSwitch',l:'Interruptor',i:'draco-switch',t:'Dos opciones (p. ej. Moneda local / Euros) que cambian el valor de un campo en las Tablas, Gr\u00E1ficos y KPIs que elijas. Solo disponible dentro de Draco Planning.'});
+})();
+function swUid(){ return 's'+Date.now().toString(36)+Math.random().toString(36).slice(2,6); }
+/* al duplicar, cada interruptor copiado es otro interruptor */
+function swReId(o){ if(!o||typeof o!=='object') return; if(o.type==='dracoSwitch') o.id=swUid(); Object.keys(o).forEach(function(k){ swReId(o[k]); }); }
+function swSelBlock(){ var f=dfSelObj(); return f&&f.type==='dracoSwitch'?f:null; }
+/* modelos que llevan dentro los KPIs del informe (pueden no ser cubos del proyecto) */
+function swKpiModels(){
+  var out={}; dkList().forEach(function(k){ var s=k&&k.def&&k.def.settings&&k.def.settings.epm_semanticModels; if(!s) return;
+    try{ var m=typeof s==='string'?JSON.parse(s):s; Object.keys(m).forEach(function(n){ if(!out[n]) out[n]=m[n]; }); }catch(e){} });
+  return out;
+}
+function swModelFields(m){
+  var out=[]; ((m&&m.fields)||[]).forEach(function(f){ if(f.type!=='DIMENSION'||f.enabled===false) return;
+    var l=(f.attributes||[]).length?f.attributes.filter(function(a){ return a.enabled!==false; }):[{name:f.name}];
+    l.forEach(function(a){ out.push({dim:f.name,attr:a.name,label:String(f.name).toLowerCase()+' \u00B7 '+String(a.alias||a.name).toLowerCase()}); }); });
+  return out.sort(function(a,b){ return a.label.localeCompare(b.label); });
+}
+function edSW(b){
+  var O=b.options||[{},{}];
+  var h=gText('Texto delante (opcional)','title',b.title,'Por ejemplo: Moneda')
+    +gSel('Posici\u00F3n','align',b.align||'right',[['right','Derecha'],['left','Izquierda'],['center','Centro']])
+    +'<div class="insp-sec">Opciones</div>'
+    +[0,1].map(function(i){ var o=O[i]||{}; return gText('Opci\u00F3n '+(i+1)+': texto','options.'+i+'.label',o.label,i?'Euros':'Moneda local')+gText('Opci\u00F3n '+(i+1)+': valor del campo','options.'+i+'.value',o.value,''); }).join('')
+    +gSel('Al abrir el informe','def',String(b.def||'0'),[['0',(O[0]&&O[0].label)||'Opci\u00F3n 1'],['1',(O[1]&&O[1].label)||'Opci\u00F3n 2']])
+    +gText('Nombre para los textos (opcional)','name',b.name,'MONEDA')
+    +'<p class="insp-hint">'+(b.name?'Escribe <b>$$'+esc(b.name)+'$$</b> en cualquier texto para que salga la opci\u00F3n elegida.':'Con un nombre, los textos pueden mostrar la opci\u00F3n elegida.')+'</p><div class="insp-sec">Campo que cambia</div>';
+  if(!HOSTED) return h+edNote('El campo y a qu\u00E9 afecta se configuran dentro de Draco Planning.');
+  return h+'<div id="swBox"><p class="insp-hint">Cargando\u2026</p></div>';
+}
+function swAfterRender(){
+  if(!HOSTED) return; var b=swSelBlock(); if(!b||!$('swBox')) return;
+  var bid=edSel.bid, still=function(){ return edSel&&edSel.bid===bid&&$('swBox'); }, km=swKpiModels(), refs=dfObjects().map(function(o){ return o.id; });
+  var pC=DFE.cubes?Promise.resolve(DFE.cubes):dtCall('dt.cubes').then(function(l){ DFE.cubes=l; return l; });
+  pC.then(function(cubes){
+    var isCube=(cubes||[]).some(function(c){ return c.name===b.cube; });
+    var pF=!b.cube?[]:(isCube?(DFE.fields[b.cube]||dtCall('dt.fields',{cube:b.cube}).then(function(l){ DFE.fields[b.cube]=l; return l; })):swModelFields(km[b.cube]));
+    var mk=b.cube+'|'+b.dim+'|'+b.attr, pM=(isCube&&b.dim)?(DFE.members[mk]||dtCall('dt.members',{cube:b.cube,dim:b.dim,attr:b.attr}).then(function(l){ DFE.members[mk]=l; return l; },function(){ return []; })):[];
+    var pV=refs.length?dtCall('dt.varsFor',{refs:refs}):[];
+    return Promise.all([cubes,pF,pM,pV]);
+  }).then(function(r){ if(still()) swPaint(b,r[0],r[1],r[2],r[3],km); },function(e){ if(still()) tuPaintErr('swBox',e,function(){ DFE={cubes:null,fields:{},members:{},vars:null,varsKey:''}; edRender(); }); });
+}
+function swPaint(b,cubes,fields,members,vars,km){
+  var opt=function(v,l,sel){ return '<option value="'+esc(v)+'"'+(sel?' selected':'')+'>'+esc(l)+'</option>'; };
+  var own=Object.keys(km).filter(function(n){ return !(cubes||[]).some(function(c){ return c.name===n; }); }), fk=b.dim?(b.dim+'|'+b.attr):'';
+  var h='<label class="ef"><span>Cubo o modelo</span><select data-swcube>'+opt('','\u2014 elige un cubo o modelo \u2014',!b.cube)+cubeOpts(cubes,b.cube,opt)
+    +(own.length?'<optgroup label="Modelos de los KPIs">'+own.map(function(n){ return opt(n,n,n===b.cube); }).join('')+'</optgroup>':'')+'</select></label>';
+  if(b.cube) h+='<label class="ef"><span>Campo (dimensi\u00F3n \u00B7 atributo)</span><select data-swfield>'+opt('','\u2014 elige un campo \u2014',!fk)+(fields||[]).map(function(x){ var k=x.dim+'|'+x.attr; return opt(k,x.label,k===fk); }).join('')+'</select></label>';
+  if((members||[]).length) h+='<datalist id="swVals">'+members.slice(0,2000).map(function(v){ return '<option value="'+esc(v)+'">'; }).join('')+'</datalist>';
+  $('swBox').innerHTML=h+dfLinkBox(b,vars);
+  if((members||[]).length) [0,1].forEach(function(i){ var n=document.querySelector('#inspBody [data-p="options.'+i+'.value"]'); if(n) n.setAttribute('list','swVals'); });
+}
+$('inspBody').addEventListener('change',function(e){
+  var t=e.target;
+  if(t.hasAttribute('data-swcube')) return dfUpd(function(b){ b.cube=t.value; b.dim=''; b.attr=''; edRender(); });
+  if(t.hasAttribute('data-swfield')) return dfUpd(function(b){ var p=t.value.split('|'); b.dim=p[0]||''; b.attr=p[1]||''; edRender(); });
+});
 function dvSelBlock(){ var r=edResolve(edSel); return (r&&r.kind==='block'&&r.obj&&r.obj.type==='dracoVar')?r.obj:null; }
 /* Referencias de todas las Tablas Draco del informe (secciones y pesta\u00F1as) */
 function dvTableRefs(){

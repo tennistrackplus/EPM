@@ -3,6 +3,19 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Filtro de jerarquía e interruptor
+- **Filtro «Jerarquía (árbol, se elige uno)»** (`"type": "tree"`, `"hier"` opcional): árbol con buscador; se elige un nodo o un miembro. Un nodo filtra por todos los miembros que tiene debajo y sustituye el valor fijo que la tabla tenga en ese campo.
+- Usa la jerarquía del cubo; si la dimensión no tiene, sus atributos NIVEL_1, NIVEL_2…; si tampoco, sale como lista.
+- Con un nodo elegido la tabla se puede ver, pero no grabar: la planificación necesita un miembro.
+- **Componente «Interruptor»** (`dracoSwitch`): dos opciones que cambian el valor de un campo en las Tablas, Gráficos, KPIs y variables que se marquen. En un KPI sustituye la condición que ya tenga sobre ese campo. `$$NOMBRE$$` muestra en los textos la opción elegida.
+- Cambiar un filtro ya solo recarga lo que le afecta (antes recargaba todas las tablas y descartaba lo no guardado).
+- Las dimensiones sin tabla propia ya se pueden usar en filtros.
+
+## KPIs al guardar la planificación
+- Al pulsar Guardar, los KPIs pasan a «…» hasta que llega su valor nuevo. Si no se puede guardar, vuelve el que había.
+- Se piden en cuanto los datos están grabados, a la vez que se relee la tabla (antes, después de releerla). Operación nueva de la página: `dt.planSaved`.
+- Al repintarse la página, la tabla conserva su desplazamiento y no se cierra la celda que se esté escribiendo.
+
 ## Filtros de la barra con ID y texto
 - Cada filtro tiene **Qué se ve**: ID, Texto o ID y texto. Siempre se filtra (y se graba la planificación) por el ID.
 - **Columna del texto**: automática (la del modelo semántico, el atributo descriptivo de la dimensión en Planning o, si solo hay otro atributo, ese) o elegida a mano. Si no hay texto, se ve el ID.
