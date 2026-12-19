@@ -1045,14 +1045,63 @@ const DracoTables = {
      * posición, y solo se admite si es de detalle: un total o un nodo se grabaría como un miembro que no existe.
      */
     async planSave(project, id, cells, opts) {
+        const log = this.planLog(cells);
+        try { return await this.planSaveSteps(project, id, cells, opts, log); }
+        catch (err) { log.error = (err && err.message) || String(err); throw err; }
+        finally { log.end(); }
+    },
+
+    /**
+     * Registro de tiempos de un guardado, en la consola del navegador (F12): cuánto tarda cada paso y cada consulta a la
+     * base de datos. El último queda en DracoTables.lastPlanLog. Las consultas se miden en Provider.runQuery, por donde
+     * pasan todas; si a la vez se refresca otra parte del informe, sus consultas también salen.
+     */
+    planLog(cells) {
+        const t0 = performance.now(), pasos = [], consultas = [], ms = (t) => Math.round(performance.now() - t);
+        if (!this._traces) {
+            this._traces = new Set();
+            const traces = this._traces, orig = Provider.runQuery;
+            Provider.runQuery = async function (sql) {
+                if (!traces.size) return orig.apply(this, arguments);
+                const t = performance.now(), on = Array.from(traces);
+                let filas = "", error = "";
+                try { const r = await orig.apply(this, arguments); filas = Array.isArray(r) ? r.length : ""; return r; }
+                catch (e) { error = (e && e.message) || String(e); throw e; }
+                finally { on.forEach(x => x(t, sql, filas, error)); }
+            };
+        }
+        let paso = "";
+        const trace = (t, sql, filas, error) => {
+            const s = String(sql).replace(/\s+/g, " ").trim();
+            const tipo = /^INSERT/i.test(s) ? "Grabar (INSERT)" : /^MERGE/i.test(s) ? "Grabar (MERGE)" : /REPORT_DATA/.test(s) ? "Consulta del informe" : /TABLAS_DRACO/i.test(s) ? "Leer definición de la tabla" : "Otra";
+            consultas.push({ paso, tipo, "empieza (ms)": Math.round(t - t0), "tarda (ms)": ms(t), filas, error, sql: s.slice(0, 160) });
+        };
+        this._traces.add(trace);
+        const log = {
+            fecha: new Date().toISOString(), celdas: (cells || []).length, pasos, consultas, total: 0, error: "",
+            step: async (name, fn) => {
+                const t = performance.now(); paso = name;
+                try { return await fn(); } finally { pasos.push({ paso: name, "tarda (ms)": ms(t) }); }
+            },
+            end: () => {
+                this._traces.delete(trace); log.total = ms(t0); this.lastPlanLog = log;
+                const db = consultas.reduce((s, x) => s + x["tarda (ms)"], 0);
+                console.groupCollapsed(`[Draco] Guardar planificación: ${log.total} ms · ${log.celdas} celda(s) · ${consultas.length} consultas (${db} ms)${log.error ? " · ERROR: " + log.error : ""}`);
+                console.table(pasos); console.table(consultas); console.groupEnd();
+            }
+        };
+        return log;
+    },
+
+    async planSaveSteps(project, id, cells, opts, log) {
         if (!Array.isArray(cells) || !cells.length) throw this.fail("BAD_INPUT", "No hay cambios que guardar.");
-        const first = await this.runOnce(project, id, undefined, opts);
+        const first = await log.step("1. Releer la tabla antes de grabar", () => this.runOnce(project, id, undefined, opts));
         const eng = this.engines.get(this.key(project.PROYECTO_ID, id));
         if (!eng) throw this.fail("NO_ENGINE", "No se ha podido preparar la tabla para guardar. Inténtalo de nuevo.");
         const g = first.grid;
         // filtros de la barra («Filtrar directamente»): también al GUARDAR. El add-in recompone los filtros del informe al
         // validar (loadReportDefinition) y, sin ellos, grabaría los valores fijos de la tabla (p. ej. REAL viendo PPTO).
-        const rf = await this.validRuntimeFilters(project, (await this.get(project.PROYECTO_ID, id)).CUBO, (opts && opts.filters) || []);
+        const rf = await log.step("2. Comprobar los filtros", async () => this.validRuntimeFilters(project, (await this.get(project.PROYECTO_ID, id)).CUBO, (opts && opts.filters) || []));
         const job = eng.chain.then(async () => {
             const win = eng.frame.contentWindow;
             win.__dracoRuntimeFilters = rf.length ? rf.map(f => ({ dim: f.dim, attr: f.attr, value: f.value, rep: f.rep })) : null;
@@ -1080,9 +1129,13 @@ const DracoTables = {
                     done.push({ r, c });
                 }
                 // un aviso por bloque de celdas contiguas (no por celda): repartir un total puede tocar cientos
-                for (const x of this.cellBlocks(done)) await win.__fireExcelEvent("onChanged", x.r1, x.c1, x.r2, x.c2);
-                await win.filterDracoPlanningRealChanges();
-                const validation = await win.validateDracoPlanningMandatoryDimensions();
+                await log.step("3. Escribir las celdas en el motor", async () => {
+                    for (const x of this.cellBlocks(done)) await win.__fireExcelEvent("onChanged", x.r1, x.c1, x.r2, x.c2);
+                });
+                const validation = await log.step("4. Validar los cambios", async () => {
+                    await win.filterDracoPlanningRealChanges();
+                    return win.validateDracoPlanningMandatoryDimensions();
+                });
                 if (!validation.valid) {
                     const errors = (validation.errors || []).map(e => ({ report: e.reportName, cell: e.cell, missing: e.missingDims || [] }));
                     const err = this.fail("INVALID", "Faltan dimensiones obligatorias en " + errors.length + " celda(s): " +
@@ -1091,7 +1144,7 @@ const DracoTables = {
                     throw err;
                 }
                 if (!validation.rows || !validation.rows.length) return { saved: 0 };
-                const ins = await win.executeDracoPlanningInserts(validation.rows, validation.dimNames);
+                const ins = await log.step("5. Grabar en la base de datos", () => win.executeDracoPlanningInserts(validation.rows, validation.dimNames));
                 if (!ins || !ins.success) throw this.fail("SAVE_FAILED", "No se ha podido guardar: " + ((ins && ins.error) || "error desconocido"));
                 return { saved: validation.rows.length };
             } finally {
@@ -1102,7 +1155,7 @@ const DracoTables = {
         });
         eng.chain = job.catch(() => {});
         const out = await job;
-        const fresh = await this.runOnce(project, id, undefined, opts);   // se ve ya lo guardado
+        const fresh = await log.step("6. Volver a consultar la tabla", () => this.runOnce(project, id, undefined, opts));   // se ve ya lo guardado
         return Object.assign({}, fresh, out);
     },
 
