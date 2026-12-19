@@ -280,6 +280,7 @@ const DracoTables = {
     forgetModel(projectId, id) {
         this._modelListCache = {};
         Object.keys(this._modelCache).forEach(k => { if (k.startsWith(`${projectId}:model:${id}:`)) delete this._modelCache[k]; });
+        this.engines.forEach(e => { e.row = null; e.model = null; });   // se releen en la próxima ejecución
     },
 
     /** Solo los cubos del proyecto (tabla CUBOS) */
@@ -1095,15 +1096,26 @@ const DracoTables = {
 
     async planSaveSteps(project, id, cells, opts, log) {
         if (!Array.isArray(cells) || !cells.length) throw this.fail("BAD_INPUT", "No hay cambios que guardar.");
-        const first = await log.step("1. Releer la tabla antes de grabar", () => this.runOnce(project, id, undefined, opts));
-        const eng = this.engines.get(this.key(project.PROYECTO_ID, id));
+        // Se graba la diferencia con lo último consultado. Lo que hay en el motor es lo que se está viendo, así que no se
+        // vuelve a consultar, salvo que no valga: motor nuevo, otros filtros, o un guardado anterior que falló o se quedó
+        // sin respuesta (eng.stale), donde no se sabe si llegó a grabarse y repetirlo lo sumaría dos veces.
+        const k0 = this.key(project.PROYECTO_ID, id), sig = this.runSig(opts);
+        let eng = null;
+        for (let i = 0; i < 3; i++) {
+            eng = this.engines.get(k0);
+            if (eng) await eng.chain;
+            if (eng && this.engines.get(k0) === eng && !eng.stale && eng.sig === sig) break;
+            eng = null;
+            await log.step("1. Releer la tabla antes de grabar", () => this.runOnce(project, id, undefined, opts));
+            const e = this.engines.get(k0);
+            if (e && !e.stale && e.sig === sig) { eng = e; break; }
+        }
         if (!eng) throw this.fail("NO_ENGINE", "No se ha podido preparar la tabla para guardar. Inténtalo de nuevo.");
-        const g = first.grid;
         // filtros de la barra («Filtrar directamente»): también al GUARDAR. El add-in recompone los filtros del informe al
         // validar (loadReportDefinition) y, sin ellos, grabaría los valores fijos de la tabla (p. ej. REAL viendo PPTO).
-        const rf = await log.step("2. Comprobar los filtros", async () => this.validRuntimeFilters(project, (await this.get(project.PROYECTO_ID, id)).CUBO, (opts && opts.filters) || []));
+        const rf = eng.rf || [];
         const job = eng.chain.then(async () => {
-            const win = eng.frame.contentWindow;
+            const win = eng.frame.contentWindow, g = this.snapshot(eng.host);
             win.__dracoRuntimeFilters = rf.length ? rf.map(f => ({ dim: f.dim, attr: f.attr, value: f.value, rep: f.rep })) : null;
             const ranges = this.planningRanges(eng.host);
             const editable = (r, c) => ranges.some(x => r >= x.r1 && r <= x.r2 && c >= x.c1 && c <= x.c2);
@@ -1111,6 +1123,7 @@ const DracoTables = {
             let written = false;
             try {
                 const done = [];
+                eng.stale = true;   // hasta la consulta final: si algo falla, el próximo guardado relee antes
                 for (const x of cells) {
                     let r = g.r0 + Number(x.r), c = g.c0 + Number(x.c);
                     const tree = x.id === undefined ? null : (g.ax || []).find(a => a.id === String(x.id));
@@ -1129,10 +1142,10 @@ const DracoTables = {
                     done.push({ r, c });
                 }
                 // un aviso por bloque de celdas contiguas (no por celda): repartir un total puede tocar cientos
-                await log.step("3. Escribir las celdas en el motor", async () => {
+                await log.step("2. Escribir las celdas en el motor", async () => {
                     for (const x of this.cellBlocks(done)) await win.__fireExcelEvent("onChanged", x.r1, x.c1, x.r2, x.c2);
                 });
-                const validation = await log.step("4. Validar los cambios", async () => {
+                const validation = await log.step("3. Validar los cambios", async () => {
                     await win.filterDracoPlanningRealChanges();
                     return win.validateDracoPlanningMandatoryDimensions();
                 });
@@ -1144,7 +1157,7 @@ const DracoTables = {
                     throw err;
                 }
                 if (!validation.rows || !validation.rows.length) return { saved: 0 };
-                const ins = await log.step("5. Grabar en la base de datos", () => win.executeDracoPlanningInserts(validation.rows, validation.dimNames));
+                const ins = await log.step("4. Grabar en la base de datos", () => win.executeDracoPlanningInserts(validation.rows, validation.dimNames));
                 if (!ins || !ins.success) throw this.fail("SAVE_FAILED", "No se ha podido guardar: " + ((ins && ins.error) || "error desconocido"));
                 return { saved: validation.rows.length };
             } finally {
@@ -1155,7 +1168,7 @@ const DracoTables = {
         });
         eng.chain = job.catch(() => {});
         const out = await job;
-        const fresh = await log.step("6. Volver a consultar la tabla", () => this.runOnce(project, id, undefined, opts));   // se ve ya lo guardado
+        const fresh = await log.step("5. Volver a consultar la tabla", () => this.runOnce(project, id, undefined, opts));   // se ve ya lo guardado
         return Object.assign({}, fresh, out);
     },
 
@@ -1518,13 +1531,17 @@ const DracoTables = {
         });
     },
 
-    async validRuntimeFilters(project, cubeName, filters) {
+    // eng (opcional): motor en el que se guarda el modelo, para leerlo una sola vez
+    async validRuntimeFilters(project, cubeName, filters, eng) {
         // f.value: un valor o una lista (filtro de varios valores); f.rep: solo un informe de un grupo vinculado
         const vals = (f) => (Array.isArray(f.value) ? f.value : [f.value]).filter(v => v !== undefined && v !== null && String(v) !== "").map(String);
         const list = (filters || []).filter(f => f && f.dim && f.attr && f.value !== undefined && f.value !== null && vals(f).length);
         if (!list.length || !cubeName) return [];
-        let model;
-        try { model = await this.resolveModel(project, await this.cubeByName(project, cubeName)); } catch (e) { return []; }
+        let model = eng && eng.model;
+        if (!model) {
+            try { model = await this.resolveModel(project, await this.cubeByName(project, cubeName)); } catch (e) { return []; }
+            if (eng) eng.model = model;
+        }
         const out = [];
         list.forEach(f => {
             const fld = (model.fields || []).find(x => x.type === "DIMENSION" && String(x.name).toUpperCase() === String(f.dim).toUpperCase());
@@ -1537,11 +1554,20 @@ const DracoTables = {
         return out;
     },
 
+    /** Con qué variables, filtros y campos del eje se ha ejecutado (para saber si lo que hay en el motor es lo que se ve). */
+    runSig(opts) {
+        const o = opts || {};
+        return JSON.stringify([o.variables || {}, (o.filters || []).map(f => [f.dim, f.attr, f.value, f.rep || null]), o.axis || null]);
+    },
+
     async runOnce(project, id, force, opts) {
         const runVars = (opts && opts.variables) || {};
         const runFilters = (opts && opts.filters) || [];
         const k = this.key(project.PROYECTO_ID, id);
-        const row = await this.get(project.PROYECTO_ID, id);
+        // La definición se lee al entrar (o al recargar) y se queda con el motor: no cambia con el informe abierto. Si se
+        // guarda desde el diseñador, save() descarta el motor y se vuelve a leer.
+        const live = force === "fresh" ? null : this.engines.get(k);
+        const row = (live && live.row) || await this.get(project.PROYECTO_ID, id);
         const item = this.toItem(row);
         if (!item.tieneSql) throw this.fail("NO_SQL", "Esta tabla Draco no tiene SQL generado: ábrela en el diseñador y guárdala.");
         if (row.MOTOR && row.MOTOR !== Provider.key()) {
@@ -1557,14 +1583,16 @@ const DracoTables = {
             this.engines.set(k, eng);
             this.trimEngines();
         }
+        eng.row = row;
         eng.lastUse = Date.now();
         const result = eng.chain.then(async () => {
+            eng.stale = true;                         // hasta que termine bien, lo que hay en el motor no vale para guardar
             await eng.ready;
             const win = eng.frame.contentWindow;
             await win.Office.onReady();
             if (win.DracoVariables) win.DracoVariables.setOverrides(runVars);
             // Filtros de la barra aplicados directamente: el motor regenera el SQL con ellos (el guardado no los lleva)
-            const rf = await this.validRuntimeFilters(project, row.CUBO, runFilters);
+            const rf = await this.validRuntimeFilters(project, row.CUBO, runFilters, eng);
             win.__dracoRuntimeFilters = rf.length ? rf.map(f => ({ dim: f.dim, attr: f.attr, value: f.value, rep: f.rep })) : null;
             // Con informes vinculados no se usa el SQL guardado: el motor genera el de cada informe del grupo
             const group = Array.isArray(def.linked) && def.linked.length > 0;
@@ -1573,6 +1601,7 @@ const DracoTables = {
             try { await win.DracoEngineApi.refresh(def.reportId, (rf.length || group || axisChanged) ? null : row.SQL_TEXT); }
             finally { win.__dracoRuntimeFilters = null; }
             const variables = win.DracoVariables ? win.DracoVariables.list() : [];
+            eng.rf = rf; eng.sig = this.runSig(opts); eng.stale = false;
             return { id, nombre: row.NOMBRE, motor: row.MOTOR || "", sqlGenerado: row.SQL_GENERADO || null, desfasado: item.desfasado, variables, grid: this.snapshot(eng.host) };
         });
         eng.chain = result.catch(() => {});
