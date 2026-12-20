@@ -324,7 +324,7 @@ const DracoTables = {
      */
     _modelCache: {},
     engine() { return Provider.key(); },
-    async resolveModel(project, cube) {
+    async resolveModel(project, cube, fresh) {
         if (this.modelLoader) return this.modelLoader(project, cube);
         // Modelo semántico del informe: tal cual se guardó (formato del addin)
         if (cube && cube.kind === "model") {
@@ -339,14 +339,16 @@ const DracoTables = {
             return this._modelCache[mkey];
         }
         const key = `${project.PROYECTO_ID}:${cube.id}:${cube.fecha}`;
-        if (this._modelCache[key]) return this._modelCache[key];
+        if (this._modelCache[key] && !fresh) return this._modelCache[key];
         const reasons = [];
         let model = null;
-        try { model = await this.modelFromLkml(project, cube); }
-        catch (err) { reasons.push("GitHub: " + err.message); }
-        if (!model) {
-            try { model = await this.modelFromCube(project, cube); }
-            catch (err) { reasons.push("cubo: " + err.message); }
+        // Primero el cubo de Planning (dimensiones y jerarquías tal como están guardadas, con sus textos);
+        // el .lkml de GitHub solo si no se puede leer: no lleva los textos y puede ir por detrás.
+        try { model = await this.modelFromCube(project, cube); }
+        catch (err) { reasons.push("cubo: " + err.message); }
+        if (!model || !model.fields || !model.fields.length) {
+            try { model = await this.modelFromLkml(project, cube); }
+            catch (err) { reasons.push("GitHub: " + err.message); }
         }
         if (!model || !model.fields || !model.fields.length) {
             console.error(`DracoTables: no se pudo obtener el modelo del cubo «${cube.name}»:`, reasons);
@@ -1741,7 +1743,7 @@ const DracoTables = {
             const cube = (cubes || []).find(c => c.name === name);
             if (!cube) continue;
             try {
-                const m = await this.resolveModel(project, cube);
+                const m = await this.resolveModel(project, cube, true);       // recién leído: lo cambiado en dimensiones y jerarquías
                 Object.values(reports).filter(r => (r.semanticModelName || name) === name).forEach(r => this.checkSpecFields(r.name || name, r.design || {}, m));
                 models[name] = m;
             } catch (e) { console.warn(`DracoTables: la tabla sigue con su copia del modelo «${name}»:`, e.message); }

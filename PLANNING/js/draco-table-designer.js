@@ -161,7 +161,7 @@ const DracoTableDesigner = {
                 const cube = c.cubes.find(x => x.name === name);
                 if (!cube) return null;
                 this.status("Cargando el modelo «" + name + "»…");
-                try { const m = await DracoTables.resolveModel(c.project, cube); this.banner(""); return m; }
+                try { const m = await DracoTables.resolveModel(c.project, cube, !(c.fresh = c.fresh || {})[cube.id] && (c.fresh[cube.id] = true)); this.banner(""); return m; }
                 catch (err) { this.banner(err.message, "bad"); UI.toast("No se pudo cargar el modelo del cubo «" + name + "».", "error"); return null; }
                 finally { this.status(""); }
             },
