@@ -3,6 +3,9 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Sangría con niveles vacíos
+- En el informe, una fila de jerarquía va un escalón por debajo del padre que se ve, aunque haya niveles vacíos por el medio (solo el pintado; en el add-in y el diseñador, pendiente).
+
 ## El diseñador lee el modelo de Planning
 - El modelo del cubo se lee de sus dimensiones y jerarquías (con sus textos); el .lkml de GitHub solo si eso falla.
 - Al abrir el diseñador se vuelve a leer, para que salga lo cambiado sin recargar la página.

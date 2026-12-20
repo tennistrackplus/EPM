@@ -1567,6 +1567,15 @@ function dtGridHtml(g,theme,opt){
   var isNum=function(o){ var t=(o.t!=null)?o.t:(o.v==null?'':String(o.v)); return o.v!=null&&typeof o.v==='number'||(o.t!=null&&/^[-+\u2212]?[\d.,\s]+%?$/.test(String(o.t).trim())&&/\d/.test(String(o.t)))||/^-?\d+(\.\d+)?$/.test(t); };
   var hdrRows=0, numCol={}, hasInd=false;
   for(k in g.cells){ if(g.cells[k]&&g.cells[k].ind>0){ hasInd=true; break; } }
+  /* SANGR\u00CDA VISTA: el motor da a cada fila la de su nivel, y con niveles vac\u00EDos por el medio (no se pintan) quedaba un hueco.
+     Aqu\u00ED cada fila va un escal\u00F3n por debajo del padre que se ve (solo el pintado: el motor sigue usando su nivel). */
+  var VIND={};
+  if(hasInd){ for(j=0;j<g.cols;j++){
+    var seq=[]; for(i=0;i<g.rows;i++){ var oi=g.cells[i+'_'+j]; if(oi&&oi.ind!=null&&String(oi.t!=null?oi.t:(oi.v==null?'':oi.v)).trim()!=='') seq.push(i); }
+    if(seq.length<2) continue;
+    if(g.cells[seq[0]+'_'+j].ind>g.cells[seq[seq.length-1]+'_'+j].ind) seq.reverse();   /* nodos debajo de su detalle */
+    var stk=[]; seq.forEach(function(r){ var d=g.cells[r+'_'+j].ind||0; while(stk.length&&stk[stk.length-1]>=d) stk.pop(); VIND[r+'_'+j]=stk.length; stk.push(d); });
+  } }
   if(theme||opt.hAl||opt.dAl){
     for(i=0;i<g.rows;i++){ var dataRow=false; for(j=0;j<g.cols;j++){ var oo=g.cells[i+'_'+j]; if(oo&&oo.pl) numCol[j]=1; if(oo&&(!oo.bg||oo.pl)&&(isNum(oo)||oo.pl)){ dataRow=true; numCol[j]=1; } } if(!dataRow&&!Object.keys(numCol).length) hdrRows=i+1; }
   }
@@ -1650,7 +1659,7 @@ function dtGridHtml(g,theme,opt){
       if(i<hdrRows){ if(opt.hAl) al=opt.hAl; } else if((!o.bg||o.pl)&&opt.dAl) al=opt.dAl;
       if(GL&&m&&(m.colSpan||1)>1&&!opt.hAl) al='center';   /* cuadr\u00EDcula: cabecera combinada, centrada */
       st.push('text-align:'+(al==='center'?'center':(al==='right'?'right':'left')));
-      if(o.ind) st.push('padding-left:'+(10+o.ind*16)+'px');
+      var vi=VIND[i+'_'+j]!=null?VIND[i+'_'+j]:o.ind; if(vi) st.push('padding-left:'+(10+vi*16)+'px');
       if(HM&&!o.bar){ var hc=HM.color(i,j,o); if(hc) st.push(hc); }
       if(o.bar){ st.push(o.bar); if(o.only) st.push('color:transparent'); }
       if(o.bd&&!theme){ if(o.bd.t) st.push('border-top:1px solid var(--line)'); if(o.bd.r) st.push('border-right:1px solid var(--line)'); if(o.bd.b) st.push('border-bottom:1px solid var(--line)'); if(o.bd.l) st.push('border-left:1px solid var(--line)'); }
