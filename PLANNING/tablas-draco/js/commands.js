@@ -5365,7 +5365,32 @@ function groupingSetTuplesToText(tuples) {
         texto += " )";
     });
     texto += " )";
-    return texto;
+    return texto + dracoEmptyLevelHaving(tuples);   // [Tablas Draco]
+}
+
+/*
+ * [Tablas Draco] Con «valor vacío» en una jerarquía, el nivel vacío llega como NULL. Si un nodo tiene a la vez hijos normales
+ * y una rama que se acaba (p. ej. un epígrafe colgado directamente de «Total Ingresos» con los niveles siguientes vacíos), el
+ * subtotal de su nivel y esa rama quedaban con la misma clave (nodo + NULL) y se pisaban: nodos repetidos o totales que
+ * cambiaban. Se descarta, en cada conjunto, la fila cuyo nivel MÁS PROFUNDO viene vacío en los datos: la rama sigue en los
+ * conjuntos más profundos (hasta su hoja), que es donde se pinta.
+ */
+function dracoEmptyLevelHaving(tuples) {
+    const isEmptyCol = c => /^CASE WHEN .* THEN NULL ELSE .* END$/.test(String(c));
+    const aliasOf = c => { const m = /^CASE WHEN \(?([A-Za-z_][\w]*)\./.exec(String(c)); return m ? m[1] : null; };
+    const seen = new Set(), conds = [];
+    (tuples || []).forEach(t => {
+        const cols = Array.from(new Set(t || []));
+        for (let i = 0; i + 1 < cols.length; i++) {
+            const a = cols[i], b = cols[i + 1];
+            if (!isEmptyCol(a) || !isEmptyCol(b) || !aliasOf(a) || aliasOf(a) !== aliasOf(b)) continue;
+            const k = a + "" + b;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            conds.push("(GROUPING(" + a + ") = 0 AND GROUPING(" + b + ") = 1 AND " + a + " IS NULL)");
+        }
+    });
+    return conds.length ? CRLF + "HAVING NOT (" + CRLF + "    " + conds.join(CRLF + "    OR ") + CRLF + ")" : "";
 }
 
 /**
