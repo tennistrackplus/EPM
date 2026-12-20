@@ -5361,7 +5361,7 @@ function groupingSetTuplesToText(tuples) {
     let texto = "";
     tuples.forEach((cols, idx) => {
         texto += idx === 0 ? "GROUP BY GROUPING SETS ( ( " : ",( ";
-        texto += cols.join(", ");
+        texto += Array.from(new Set(cols)).join(", ");   // [Tablas Draco] el nivel y su texto pueden ser la misma columna
         texto += " )";
     });
     texto += " )";
