@@ -799,11 +799,22 @@ const DracoTables = {
     kpiOverride(parts, conds, f) {
         const D = String(f.dim || "").toUpperCase(), A = String(f.attr || "").toUpperCase();
         if (f.value === undefined || f.value === null || f.value === "") return null;
+        const refsOf = (c) => (String(c).replace(/'(?:[^'\\]|\\.)*'/g, "''").match(/\b(?:f|d\d+)\.[A-Za-z_]\w*/gi) || []);
         let alias = null;
         const re = /JOIN\s+`[^`]+`\s+(\w+)\s+ON\s+f\.(\w+)\s*=\s*\1\.\w+/gi;
         for (let m; (m = re.exec(String(parts.joins || "")));) if (m[2].toUpperCase() === D) alias = m[1];
+        if (f.over === "dim") {
+            // campo equivalente en otro modelo: sustituye TODO lo que el KPI filtre por esa dimensión (p. ej. «Brasil» de su jerarquía)
+            const col = alias ? alias + "." + f.attr : (D === A ? "f." + f.attr : null);
+            if (!col) return null;
+            const own = (c) => { const x = refsOf(c); return x.length > 0 && x.every(y => y.toUpperCase() === "F." + D || (alias && y.toUpperCase().indexOf(alias.toUpperCase() + ".") === 0)); };
+            const same = conds.filter(own).find(c => refsOf(c).every(y => y.toUpperCase() === col.toUpperCase()));
+            if (!alias && !conds.some(own)) return null;
+            const sql = this.kpiValueSql(col, f.value, same && !/'/.test(same) ? "NUMERIC" : "STRING");
+            return sql ? conds.filter(x => !own(x)).concat(sql) : null;
+        }
         const mine = ((alias ? [alias + "." + A] : []).concat(D === A ? ["f." + A] : [])).map(x => x.toUpperCase());
-        const refs = (c) => (String(c).replace(/'(?:[^'\\]|\\.)*'/g, "''").match(/\b(?:f|d\d+)\.[A-Za-z_]\w*/gi) || []);
+        const refs = refsOf;
         const hit = (c) => { const r = refs(c); return r.length > 0 && r.every(x => mine.indexOf(x.toUpperCase()) >= 0); };
         const old = conds.filter(hit);
         if (!old.length) return null;
@@ -834,10 +845,17 @@ const DracoTables = {
             const extraJoins = [];
             // los de un interruptor SUSTITUYEN la condición que el KPI ya tenga sobre ese campo (p. ej. su escenario fijo)
             const rest = [];
-            ((filtersByKpi || {})[k.id] || []).forEach(f => {
-                const r = f && f.over ? this.kpiOverride(parts, conds, f) : null;
-                if (r) conds = r; else rest.push(f);
-            });
+            let bad = null;
+            for (const f0 of ((filtersByKpi || {})[k.id] || [])) {
+                try {
+                    const f = await this.filterFor(project, k.cubo, f0), r = f && f.over ? this.kpiOverride(parts, conds, f) : null;
+                    if (r) { conds = r; continue; }
+                    // con campo equivalente indicado para este modelo, o se aplica o se avisa (nunca un número sin filtrar)
+                    if (f !== f0 && !(await this.validRuntimeFilters(project, k.cubo, [f])).length) { bad = `No se puede filtrar por ${f.dim}.${f.attr}: el KPI no tiene ese campo.`; break; }
+                    rest.push(f);
+                } catch (e) { bad = (e && e.message) || String(e); break; }
+            }
+            if (bad) { out.errors[k.id] = bad; continue; }
             const fl = await this.validRuntimeFilters(project, k.cubo, rest);
             fl.forEach(f => { const x = this.kpiFilterSql(f); if (x) { if (x.join) extraJoins.push(x.join); conds.push(x.cond); } });
             // Agregación de excepción: la pone el diseñador en las piezas del KPI (Opciones de campo de la medida)
@@ -1796,7 +1814,7 @@ const DracoTables = {
         }
         const out = [];
         const plain = [];
-        for (const f of list) plain.push(f.tree ? await this.treeFilter(project, cubeName, f) : f);
+        for (const f0 of list) { const f = await this.filterFor(project, cubeName, f0); plain.push(f.tree ? await this.treeFilter(project, cubeName, f) : f); }
         plain.forEach(f => {
             const fld = (model.fields || []).find(x => x.type === "DIMENSION" && String(x.name).toUpperCase() === String(f.dim).toUpperCase());
             const att = fld && this.attrsOf(fld).find(a => String(a.name).toUpperCase() === String(f.attr).toUpperCase());
@@ -1809,9 +1827,22 @@ const DracoTables = {
     },
 
     /** Con qué variables, filtros y campos del eje se ha ejecutado (para saber si lo que hay en el motor es lo que se ve). */
+    /**
+     * Filtro de la barra tal como se aplica a un modelo: si el filtro trae un campo equivalente para él (f.alts: [{ cube, dim,
+     * attr, pick }]), con ese campo. pick "last": de varios valores solo el mayor (periodos con importes acumulados).
+     */
+    async filterFor(project, cubeName, f) {
+        const up = (s) => String(s || "").toUpperCase();
+        const m = f && cubeName && (f.alts || []).find(x => x && x.dim && x.attr && up(x.cube) === up(cubeName));
+        if (!m) return f;
+        let value = f.tree ? (await this.treeFilter(project, f.cube, f)).value : f.value;      // un nodo: sus miembros, según el modelo del filtro
+        if (m.pick === "last" && Array.isArray(value) && value.length) value = value.map(String).sort((a, b) => a.localeCompare(b, "es", { numeric: true })).pop();
+        return { dim: m.dim, attr: m.attr, value, rep: f.rep || null, over: "dim" };
+    },
+
     runSig(opts) {
         const o = opts || {};
-        return JSON.stringify([o.variables || {}, (o.filters || []).map(f => [f.dim, f.attr, f.value, f.rep || null]), o.axis || null]);
+        return JSON.stringify([o.variables || {}, (o.filters || []).map(f => [f.dim, f.attr, f.value, f.rep || null, f.alts || null]), o.axis || null]);
     },
 
     async runOnce(project, id, force, opts) {
