@@ -3,6 +3,10 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Popups
+- Se abren desde una tarjeta, un botón o una opción del menú, siempre por encima de lo que haya abierto (antes, desde una barra lateral, podían quedar detrás).
+- En diseño se abren como ventana al seleccionarlos en la estructura, igual que la barra lateral, y tienen su misma cabecera.
+
 ## Flujos de carga sin instalar nada
 - Los flujos se ejecutan en el navegador, solo con la sesión de BigQuery (`js/flow-local.js`): sin bucket ni Cloud Run. También desde los informes. Se elige en `js/config.js`, `flowRunnerMode`: `"browser"` (por defecto) o `"cloud"` (como antes).
 - Lee CSV, Excel y JSON; admite campo, constante, variable y fórmula, y los filtros. Las medidas sin mapear van a 0.
