@@ -51,11 +51,18 @@ const SemanticModel = {
                 .map(h => {
                     let niveles = [];
                     try { niveles = JSON.parse(h.NIVELES_JSON || "[]"); } catch (e) { niveles = []; }
+                    let textos = {};
+                    try { textos = JSON.parse(h.TEXTOS_JSON || "{}") || {}; } catch (e) { textos = {}; }
+                    // Texto de un nivel: un atributo que siga existiendo y que no sea otro nivel
+                    const textOf = (colId) => {
+                        const t = textos[colId];
+                        return t && !niveles.includes(t) && fields.some(x => Provider.toIdentifier(x.name) === t) ? { text_column: t } : {};
+                    };
                     const hier = {
                         name: h.JERARQUIA,
                         levels: niveles.map((colId, idx) => {
                             const f = fields.find(x => Provider.toIdentifier(x.name) === colId);
-                            return { level: idx + 1, attribute: f ? f.name : colId, column: colId };
+                            return Object.assign({ level: idx + 1, attribute: f ? f.name : colId, column: colId }, textOf(colId));
                         })
                     };
                     // «Valor vacío» de la jerarquía (el mismo hier.emptyValue del modelo semántico del add-in)

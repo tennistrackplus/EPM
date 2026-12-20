@@ -57,6 +57,7 @@ const DracoSchema = {
                     JERARQUIA STRING NOT NULL,
                     NIVELES_JSON STRING,
                     VALOR_VACIO STRING,     -- «Valor vacío» (p. ej. "---"; varios con "|"): ese valor en un nivel = el nodo no tiene hijo ahí
+                    TEXTOS_JSON STRING,     -- atributo de texto por nivel: {"NIVEL": "ATRIBUTO"}; sin él, el nivel enseña su propio valor
                     USUARIO STRING,
                     FECHA_CREACION TIMESTAMP,
                     FECHA_MODIFICACION TIMESTAMP
@@ -492,7 +493,8 @@ const DracoSchema = {
         const actualizaciones = Provider.qualifyControl("ACTUALIZACIONES");
         const jerarquias = Provider.qualifyControl("JERARQUIAS");
         await Promise.all([
-            Provider.runQuery(`ALTER TABLE ${jerarquias} ADD COLUMN IF NOT EXISTS VALOR_VACIO STRING`),
+            Provider.runQuery(`ALTER TABLE ${jerarquias} ADD COLUMN IF NOT EXISTS VALOR_VACIO STRING`)
+                .then(() => Provider.runQuery(`ALTER TABLE ${jerarquias} ADD COLUMN IF NOT EXISTS TEXTOS_JSON STRING`)),
             Provider.runQuery(`ALTER TABLE ${actualizaciones} ADD COLUMN IF NOT EXISTS OPCIONES_JSON STRING`),
             Provider.runQuery(`ALTER TABLE ${cubos} ADD COLUMN IF NOT EXISTS MODELO_YAML_PATH STRING`),
             Provider.runQuery(`ALTER TABLE ${cubos} ADD COLUMN IF NOT EXISTS MODELO_YAML_FECHA TIMESTAMP`),

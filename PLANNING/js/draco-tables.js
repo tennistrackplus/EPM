@@ -24,7 +24,7 @@ const DracoTables = {
     MAX_NAME: 120,
     MAX_DESC: 500,
     MAX_ENGINES: 6,
-    ENGINE_URL: "tablas-draco/engine.html?v=20261219e",
+    ENGINE_URL: "tablas-draco/engine.html?v=20261220k",
 
     engines: new Map(),      // "proyecto:id" -> { frame, host, stamp, chain, lastUse }
     pending: {},             // precarga: "proyecto:id" -> { pr, at }
@@ -403,8 +403,9 @@ const DracoTables = {
             fields.push({
                 enabled: true, type: "DIMENSION", name: (fk && fk.column) || d.key_column,
                 relProject: project, relDataset: d.schema || dataset, relTable: d.table,
+                textAttribute: d.description_column && d.description_column !== d.key_column ? d.description_column : "",      // el marcado con 🏷 en la dimensión
                 attributes: (d.attributes || []).map(a => ({ name: a.column, alias: a.column, dataType: a.type || "STRING", isKey: !!a.is_key, enabled: true })),
-                hierarchies: (d.hierarchies || []).map(h => Object.assign({ name: h.name, levels: (h.levels || []).map(l => ({ attribute: l.column })) }, h.empty_value ? { emptyValue: h.empty_value } : {}))
+                hierarchies: (d.hierarchies || []).map(h => Object.assign({ name: h.name, levels: (h.levels || []).map(l => Object.assign({ attribute: l.column }, l.text_column ? { textAttribute: l.text_column } : {})) }, h.empty_value ? { emptyValue: h.empty_value } : {}))
             });
         });
         ((m.fact && m.fact.measures) || []).forEach(x => fields.push({ enabled: true, type: "MEASURE", name: x.column, aggregation: "SUM", format: "#,##0.00" }));
@@ -1289,6 +1290,36 @@ const DracoTables = {
         return log;
     },
 
+    /**
+     * Al grabar, cada dimensión va con su CLAVE. Si la tabla enseña también la columna de texto («ID y texto»), el motor se
+     * quedaba con la última columna de la dimensión y grababa el texto en lugar del código. Si solo se ve el texto, no se graba.
+     */
+    planWithoutTexts(win) {
+        const orig = win.buildDracoPlanningReportContext;
+        if (typeof orig !== "function" || orig.sinTextos) return;
+        const up = (s) => String(s || "").trim().toUpperCase();
+        win.buildDracoPlanningReportContext = async function (context, reportId) {
+            const ctx = await orig.apply(this, arguments);
+            const rep = win.ReportStore && win.ReportStore.getReport(reportId);
+            const model = rep && win.SemanticModelStore && win.SemanticModelStore.getModel(rep.semanticModelName);
+            const texts = {};
+            ((model && model.fields) || []).filter(f => f.type === "DIMENSION").forEach(f => {
+                const l = [f.textAttribute].concat(...(f.hierarchies || []).map(h => (h.levels || []).map(x => x.textAttribute)));
+                texts[up(f.name)] = new Set(l.filter(Boolean).map(up));
+            });
+            const isText = (it) => !!texts[up(it.dim)] && texts[up(it.dim)].has(up(it.attr));
+            const items = ctx.getCrossItemsForWriteback;
+            ctx.getCrossItemsForWriteback = function () {
+                const all = items.apply(this, arguments), out = all.filter(it => !isText(it));
+                const lost = all.find(it => isText(it) && !out.some(x => up(x.dim) === up(it.dim)));
+                if (lost) throw new Error(`la tabla solo enseña el texto de ${lost.dim}; para planificar tiene que verse también su código (opción «ID y texto»)`);
+                return out;
+            };
+            return ctx;
+        };
+        win.buildDracoPlanningReportContext.sinTextos = true;
+    },
+
     async planSaveSteps(project, id, cells, opts, log) {
         if (!Array.isArray(cells) || !cells.length) throw this.fail("BAD_INPUT", "No hay cambios que guardar.");
         // Se graba la diferencia con lo último consultado. Lo que hay en el motor es lo que se está viendo, así que no se
@@ -1338,6 +1369,7 @@ const DracoTables = {
                 }
                 await log.step("2. Escribir las celdas en el motor", () => this.firePlanChanges(win, done));
                 const validation = await log.step("3. Validar los cambios", async () => {
+                    this.planWithoutTexts(win);
                     await win.filterDracoPlanningRealChanges();
                     return win.validateDracoPlanningMandatoryDimensions();
                 });
@@ -1694,6 +1726,27 @@ const DracoTables = {
         } finally {
             try { eng.frame.remove(); } catch (e) { /* nada */ }
         }
+    },
+
+    /**
+     * Al abrir una tabla en el diseñador: su definición guarda una copia del modelo. Se cambia por el modelo actual del cubo,
+     * para que salga lo que se haya añadido a sus dimensiones. Si no se puede leer, o le falta algo que la tabla usa, se queda la copia.
+     */
+    async refreshModels(project, cubes, def) {
+        const s = def && def.settings;
+        if (!s || !s.epm_semanticModels) return;
+        let models, reports;
+        try { models = JSON.parse(s.epm_semanticModels); reports = JSON.parse(s.epm_reports || "{}"); } catch (e) { return; }
+        for (const name of Object.keys(models)) {
+            const cube = (cubes || []).find(c => c.name === name);
+            if (!cube) continue;
+            try {
+                const m = await this.resolveModel(project, cube);
+                Object.values(reports).filter(r => (r.semanticModelName || name) === name).forEach(r => this.checkSpecFields(r.name || name, r.design || {}, m));
+                models[name] = m;
+            } catch (e) { console.warn(`DracoTables: la tabla sigue con su copia del modelo «${name}»:`, e.message); }
+        }
+        s.epm_semanticModels = JSON.stringify(models);
     },
 
     /** Campos, jerarquías y medidas del diseño que no existen en el modelo (para decirlo antes de tocar nada). */

@@ -11,7 +11,7 @@
  * Al guardar se genera el SQL del informe y se guarda junto a su definición en TABLAS_DRACO (ver draco-tables.js).
  */
 const DracoTableDesigner = {
-    TASKPANE_URL: "tablas-draco/taskpane.html?v=20261219e",
+    TASKPANE_URL: "tablas-draco/taskpane.html?v=20261220k",
     MAX_ROWS: 600,
     MAX_COLS: 80,
     ctx: null,
@@ -31,6 +31,7 @@ const DracoTableDesigner = {
             cubes = await DracoTables.cubes(project.PROYECTO_ID);
             if (inlineKpi) { def = opts.def || null; row = { NOMBRE: opts.nombre || "", DESCRIPCION: "" }; }
             else if (ref) { row = await DracoTables.get(project.PROYECTO_ID, ref); def = JSON.parse(row.DEFINICION_JSON || "{}"); }
+            if (def) await DracoTables.refreshModels(project, cubes, def);
         } catch (err) {
             UI.toast("No se pudo abrir el diseñador: " + err.message, "error");
             throw err;

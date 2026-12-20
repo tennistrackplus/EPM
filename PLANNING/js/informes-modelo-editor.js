@@ -19,7 +19,7 @@
  *   -> Promise que se resuelve al cerrar: { changed }
  */
 const InformesModeloEditor = {
-    URL: "tablas-draco/modelo.html?v=20261219e",
+    URL: "tablas-draco/modelo.html?v=20261220k",
     ctx: null,
 
     async open(project, opts) {

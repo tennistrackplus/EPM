@@ -12,6 +12,7 @@ const Hierarchies = {
     list: [],
     editingId: null,
     editLevels: [], // array de colId, nivel superior primero
+    editTexts: {},  // { colId del nivel: colId del atributo con su texto }
     dragFromIdx: null,
 
     async render(container, project, dim, onBack) {
@@ -65,6 +66,7 @@ const Hierarchies = {
                                 <div>
                                     <strong>${UI.escapeHtml(h.JERARQUIA)}</strong>
                                     <span class="hier-chip-levels">${UI.escapeHtml(names || "(sin niveles)")}</span>
+                                    ${this.textsLabel(h, levels)}
                                     ${h.VALOR_VACIO ? `<span class="hier-chip-levels">Valor vacío: ${UI.escapeHtml(h.VALOR_VACIO)}</span>` : ""}
                                 </div>
                                 <div class="row-actions">
@@ -84,6 +86,25 @@ const Hierarchies = {
         }
     },
 
+    /** Textos guardados: { NIVEL: ATRIBUTO } */
+    parseTexts(json) {
+        try { const o = JSON.parse(json || "{}"); return o && typeof o === "object" && !Array.isArray(o) ? o : {}; } catch (e) { return {}; }
+    },
+
+    fieldName(colId) { return (this.fields.find(f => f.colId === colId) || {}).name || colId; },
+
+    /** Solo los textos que valen: de un nivel de la jerarquía, con un atributo que existe y que no es otro nivel */
+    validTexts(levels, texts) {
+        const out = {};
+        levels.forEach(l => { const t = texts[l]; if (t && !levels.includes(t) && this.fields.some(f => f.colId === t)) out[l] = t; });
+        return out;
+    },
+
+    textsLabel(h, levels) {
+        const t = this.validTexts(levels, this.parseTexts(h.TEXTOS_JSON)), k = Object.keys(t);
+        return k.length ? `<span class="hier-chip-levels">Texto: ${UI.escapeHtml(k.map(l => this.fieldName(l) + " = " + this.fieldName(t[l])).join(", "))}</span>` : "";
+    },
+
     safeParse(json) {
         try { return JSON.parse(json || "[]"); } catch (e) { return []; }
     },
@@ -92,6 +113,8 @@ const Hierarchies = {
         const editing = id ? this.list.find(h => h[this.ID_COL] === id) : null;
         this.editingId = id;
         this.editLevels = editing ? this.safeParse(editing.NIVELES_JSON) : [];
+        this.editTexts = editing ? this.validTexts(this.editLevels, this.parseTexts(editing.TEXTOS_JSON)) : {};
+        this.closeTextMenu();
 
         const wrap = document.getElementById("hierEditorWrap");
         wrap.innerHTML = `
@@ -126,7 +149,7 @@ const Hierarchies = {
             </div>
         `;
 
-        document.getElementById("btnCancelHier").addEventListener("click", () => { wrap.innerHTML = ""; });
+        document.getElementById("btnCancelHier").addEventListener("click", () => { this.closeTextMenu(); wrap.innerHTML = ""; });
         document.getElementById("btnSaveHier").addEventListener("click", () => this.save());
 
         document.getElementById("hierEmptyInput").addEventListener("change", () => this.updatePreview());
@@ -141,7 +164,47 @@ const Hierarchies = {
         return Array.from(new Set(toks));
     },
 
+    /** Menú del botón «Tx» de un nivel: elegir el atributo con su texto, o quitarlo. */
+    openTextMenu(btn) {
+        const level = btn.dataset.textLevel, again = this._textMenu && this._textMenu.level === level;
+        this.closeTextMenu();
+        if (again) return;
+        const cur = this.editTexts[level] || "";
+        const used = Object.keys(this.editTexts).filter(l => l !== level).map(l => this.editTexts[l]);
+        const opts = this.fields.filter(f => !this.editLevels.includes(f.colId) && !used.includes(f.colId));
+        const menu = document.createElement("div");
+        menu.className = "hier-text-menu";
+        menu.setAttribute("role", "menu");
+        menu.innerHTML = `<div class="hier-text-menu-title">Texto de ${UI.escapeHtml(this.fieldName(level))}</div>`
+            + (opts.length
+                ? opts.map(f => `<button type="button" role="menuitemradio" aria-checked="${f.colId === cur}" class="${f.colId === cur ? "on" : ""}" data-pick-text="${UI.escapeHtml(f.colId)}">${UI.escapeHtml(f.name)}</button>`).join("")
+                : `<div class="hier-text-menu-empty">No quedan atributos libres: el texto no puede ser otro nivel.</div>`)
+            + (cur ? `<button type="button" role="menuitem" class="hier-text-menu-del" data-pick-text="">Quitar texto</button>` : "");
+        document.body.appendChild(menu);
+        const r = btn.getBoundingClientRect(), m = menu.getBoundingClientRect();
+        menu.style.left = Math.max(8, Math.min(r.right - m.width, window.innerWidth - m.width - 8)) + "px";
+        menu.style.top = (r.bottom + 4 + m.height > window.innerHeight ? Math.max(8, r.top - m.height - 4) : r.bottom + 4) + "px";
+        menu.querySelectorAll("[data-pick-text]").forEach(b => b.addEventListener("click", () => {
+            if (b.dataset.pickText) this.editTexts[level] = b.dataset.pickText; else delete this.editTexts[level];
+            this.closeTextMenu();
+            this.renderPoolAndLevels();
+            this.updatePreview();
+        }));
+        const out = (e) => { if (e.type === "scroll" ? !menu.contains(e.target) : (e.type === "keydown" ? e.key === "Escape" : !menu.contains(e.target) && !btn.contains(e.target))) this.closeTextMenu(); };
+        ["mousedown", "keydown", "scroll"].forEach(t => document.addEventListener(t, out, true));
+        btn.setAttribute("aria-expanded", "true");
+        this._textMenu = { level, close: () => { menu.remove(); btn.setAttribute("aria-expanded", "false"); ["mousedown", "keydown", "scroll"].forEach(t => document.removeEventListener(t, out, true)); } };
+        const first = menu.querySelector("button.on") || menu.querySelector("button");
+        if (first) first.focus({ preventScroll: true });
+    },
+
+    closeTextMenu() {
+        if (this._textMenu) { this._textMenu.close(); this._textMenu = null; }
+    },
+
     renderPoolAndLevels() {
+        this.closeTextMenu();
+        this.editTexts = this.validTexts(this.editLevels, this.editTexts);      // al quitar un nivel, o usar el texto como nivel
         const poolEl = document.getElementById("hierPoolList");
         const levelsEl = document.getElementById("hierLevelsList");
 
@@ -161,15 +224,18 @@ const Hierarchies = {
         levelsEl.innerHTML = this.editLevels.length
             ? this.editLevels.map((colId, idx) => {
                 const f = this.fields.find(x => x.colId === colId);
+                const tx = this.editTexts[colId], txName = tx ? UI.escapeHtml(this.fieldName(tx)) : "";
                 return `
                     <div class="hier-level-chip" draggable="true" data-idx="${idx}">
                         <span class="hier-level-num">${idx + 1}</span>
-                        <span class="hier-level-name">${UI.escapeHtml(f ? f.name : colId)}</span>
+                        <span class="hier-level-name">${UI.escapeHtml(f ? f.name : colId)}${tx ? `<span class="hier-level-text">${txName}</span>` : ""}</span>
+                        <button type="button" class="hier-level-tx${tx ? " on" : ""}" data-text-level="${UI.escapeHtml(colId)}" aria-haspopup="menu" aria-expanded="false" title="${tx ? `Texto: ${txName}` : "Elegir el atributo con el texto de este nivel"}">Tx</button>
                         <button type="button" class="hierarchy-chip-btn-remove" data-remove-level="${idx}" title="Quitar">✕</button>
                     </div>`;
             }).join("")
             : `<div class="hierarchy-levels-empty">Añade atributos desde la columna de la izquierda.</div>`;
 
+        levelsEl.querySelectorAll("[data-text-level]").forEach(btn => btn.addEventListener("click", () => this.openTextMenu(btn)));
         levelsEl.querySelectorAll("[data-remove-level]").forEach(btn => {
             btn.addEventListener("click", () => {
                 this.editLevels.splice(parseInt(btn.dataset.removeLevel, 10), 1);
@@ -215,7 +281,7 @@ const Hierarchies = {
         try {
             const cols = this.editLevels.join(", ");
             // Alias = nombre del nivel: en una tabla vinculada las columnas pueden no estar en mayúsculas
-            const sql = `SELECT DISTINCT ${this.editLevels.map(c => `${c} AS ${c}`).join(", ")} FROM ${this.fullTable} ORDER BY ${cols} LIMIT 300`;
+            const sql = `SELECT DISTINCT ${this.editLevels.map(c => `${c} AS ${c}`).concat(Object.keys(this.editTexts).map(l => `${this.editTexts[l]} AS ${this.editTexts[l]}`)).join(", ")} FROM ${this.fullTable} ORDER BY ${cols} LIMIT 300`;
             const rows = await Provider.runQuery(sql);
             box.innerHTML = rows.length
                 ? this.buildTreeHtml(rows, this.editLevels, 0, new Set(this.emptyTokens()))
@@ -240,7 +306,7 @@ const Hierarchies = {
 
         const items = Array.from(groups.entries()).slice(0, 50).map(([key, subRows]) => `
             <li class="hier-preview-node">
-                <div class="hier-preview-label"><span class="hier-preview-level-tag">N${depth + 1}</span><span class="hier-preview-value">${UI.escapeHtml(key)}</span></div>
+                <div class="hier-preview-label"><span class="hier-preview-level-tag">N${depth + 1}</span><span class="hier-preview-value">${UI.escapeHtml(key)}${this.editTexts[col] && subRows[0][this.editTexts[col]] ? ` <span class="hier-level-text">${UI.escapeHtml(subRows[0][this.editTexts[col]])}</span>` : ""}</span></div>
                 ${depth + 1 < levels.length ? `<ul class="hier-preview-children">${this.buildTreeHtml(subRows, levels, depth + 1, empties)}</ul>` : ""}
             </li>`).join("");
 
@@ -260,24 +326,29 @@ const Hierarchies = {
 
         const levelsJson = JSON.stringify(this.editLevels).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
         const emptyValue = this.emptyTokens().join(" | ");
+        const texts = this.validTexts(this.editLevels, this.editTexts);
+        const textsSql = Object.keys(texts).length ? `'${Provider.esc(JSON.stringify(texts))}'` : "NULL";
 
         try {
+            // Proyectos creados antes de que existiera esta columna
+            await Provider.runQuery(`ALTER TABLE ${Provider.qualifyControl(this.TABLE)} ADD COLUMN IF NOT EXISTS TEXTOS_JSON STRING`);
             if (this.editingId) {
                 const sql = `UPDATE ${Provider.qualifyControl(this.TABLE)}
-                    SET JERARQUIA = '${Provider.esc(name)}', NIVELES_JSON = '${levelsJson}', VALOR_VACIO = ${emptyValue ? `'${Provider.esc(emptyValue)}'` : "NULL"}, FECHA_MODIFICACION = CURRENT_TIMESTAMP()
+                    SET JERARQUIA = '${Provider.esc(name)}', NIVELES_JSON = '${levelsJson}', VALOR_VACIO = ${emptyValue ? `'${Provider.esc(emptyValue)}'` : "NULL"}, TEXTOS_JSON = ${textsSql}, FECHA_MODIFICACION = CURRENT_TIMESTAMP()
                     WHERE ${this.ID_COL} = '${Provider.esc(this.editingId)}'`;
                 await Provider.runQuery(sql);
                 UI.toast(`Jerarquía "${name}" actualizada.`, "success");
             } else {
                 const id = Provider.newId();
                 const sql = `INSERT INTO ${Provider.qualifyControl(this.TABLE)}
-                    (${this.ID_COL}, DIMENSION_ID, PROYECTO_ID, JERARQUIA, NIVELES_JSON, VALOR_VACIO, USUARIO, FECHA_CREACION, FECHA_MODIFICACION)
+                    (${this.ID_COL}, DIMENSION_ID, PROYECTO_ID, JERARQUIA, NIVELES_JSON, VALOR_VACIO, TEXTOS_JSON, USUARIO, FECHA_CREACION, FECHA_MODIFICACION)
                     VALUES ('${Provider.esc(id)}', '${Provider.esc(this.dim[Dimensions.ID_COL])}', '${Provider.esc(this.project.PROYECTO_ID)}',
-                            '${Provider.esc(name)}', '${levelsJson}', ${emptyValue ? `'${Provider.esc(emptyValue)}'` : "NULL"}, ${Provider.currentUserExpr()}, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())`;
+                            '${Provider.esc(name)}', '${levelsJson}', ${emptyValue ? `'${Provider.esc(emptyValue)}'` : "NULL"}, ${textsSql}, ${Provider.currentUserExpr()}, CURRENT_TIMESTAMP(), CURRENT_TIMESTAMP())`;
                 await Provider.runQuery(sql);
                 UI.toast(`Jerarquía "${name}" creada.`, "success");
             }
 
+            this.closeTextMenu();
             document.getElementById("hierEditorWrap").innerHTML = "";
             await this.loadList();
         } catch (err) {
