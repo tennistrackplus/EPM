@@ -3,6 +3,9 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Guardar repartos grandes
+- Al repartir un total en muchas celdas, el motor releía los ejes y repintaba la hoja una vez por celda. Ahora lo hace una sola vez. Se graba exactamente lo mismo.
+
 ## Un filtro para varios modelos semánticos
 - En cada filtro, **También en otros modelos**: modelo y campo equivalente (`"maps": [{cube, dim, attr, pick}]`). Cada tabla, gráfico o KPI marcado usa el campo de su modelo.
 - En un KPI sustituye todo lo que ya filtre por esa dimensión. Un nodo de jerarquía se convierte en sus miembros. Si no se puede aplicar, el KPI sale «—» en vez de un número sin filtrar.
