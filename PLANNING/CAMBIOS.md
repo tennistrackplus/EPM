@@ -3,6 +3,13 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Un filtro para varios modelos semánticos
+- En cada filtro, **También en otros modelos**: modelo y campo equivalente (`"maps": [{cube, dim, attr, pick}]`). Cada tabla, gráfico o KPI marcado usa el campo de su modelo.
+- En un KPI sustituye todo lo que ya filtre por esa dimensión. Un nodo de jerarquía se convierte en sus miembros. Si no se puede aplicar, el KPI sale «—» en vez de un número sin filtrar.
+- Con varios valores se pueden usar todos o solo el último (`"pick": "last"`), para importes acumulados (YTD).
+- **Nombre para los textos** en los filtros: `$$NOMBRE$$` muestra lo elegido.
+- KPIs: **Si no hay datos**, mostrar «—» o 0 (`"empty": "0"`).
+
 ## Filtro de jerarquía e interruptor
 - **Filtro «Jerarquía (árbol, se elige uno)»** (`"type": "tree"`, `"hier"` opcional): árbol con buscador; se elige un nodo o un miembro. Un nodo filtra por todos los miembros que tiene debajo y sustituye el valor fijo que la tabla tenga en ese campo.
 - Usa la jerarquía del cubo; si la dimensión no tiene, sus atributos NIVEL_1, NIVEL_2…; si tampoco, sale como lista.
