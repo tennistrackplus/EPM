@@ -148,7 +148,7 @@ const FlowLocal = {
         const out = this.map(itf, cube, data, step, resolve, variables);
         if (!out.rows.length) return 0;
         await this.checkMembers(flow, cube, out);
-        return this.insert(cube, out, `${runId}-${step.orden}`);
+        return this.insert(cube, out, `${String(runId).replace(/-/g, "").slice(0, 32)}-${step.orden}`);      // BigQuery admite 36 caracteres
     },
 
     map(itf, cube, data, step, resolve, variables) {
