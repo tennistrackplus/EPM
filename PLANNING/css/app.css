@@ -757,6 +757,43 @@ table.values-grid tr.row-selected td input:not(:focus) {
 
 .hier-level-name { flex: 1; font-weight: 600; }
 
+/* Texto de un nivel: botón «Tx» discreto junto a la ✕ y su menú */
+.hier-level-text { margin-left: 8px; font-weight: 400; font-size: 11px; color: var(--text-muted); }
+.hier-level-tx {
+    padding: 1px 5px;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text-muted);
+    cursor: pointer;
+}
+.hier-level-tx:hover, .hier-level-tx:focus-visible, .hier-level-tx[aria-expanded="true"] { border-color: var(--border-default); color: var(--brand-primary); }
+.hier-level-tx.on { color: var(--brand-primary); border-color: var(--brand-primary); }
+.hier-text-menu {
+    position: fixed;
+    z-index: 1000;
+    min-width: 180px;
+    max-width: 320px;
+    max-height: 280px;
+    overflow: auto;
+    padding: 4px;
+    background: var(--surface-card);
+    border: 1px solid var(--border-default);
+    border-radius: var(--radius-sm);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, .16);
+    font-size: var(--fs-sm);
+}
+.hier-text-menu-title, .hier-text-menu-empty { padding: 6px 8px; font-size: 11px; color: var(--text-muted); }
+.hier-text-menu button { display: block; width: 100%; padding: 6px 8px; background: none; border: none; border-radius: 4px; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.hier-text-menu button:hover, .hier-text-menu button:focus-visible { background: var(--surface-sunken); outline: none; }
+.hier-text-menu button.on { font-weight: 700; color: var(--brand-primary); }
+.hier-text-menu button.on::after { content: " ✓"; }
+.hier-text-menu button.hier-text-menu-del { margin-top: 4px; border-top: 1px solid var(--border-subtle); border-radius: 0 0 4px 4px; color: var(--color-danger); }
+
 .hierarchy-chip-btn-remove {
     background: none;
     border: none;
