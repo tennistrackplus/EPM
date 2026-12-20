@@ -1166,6 +1166,39 @@ const DracoTables = {
         return isFinite(n) ? n : null;
     },
 
+    /**
+     * Avisa al motor de las celdas escritas. Por cada aviso, el add-in vuelve a leer los ejes del informe y repinta la hoja:
+     * al repartir un total las hojas se alternan con sus padres y eran cientos de avisos. Se da uno solo con el rectángulo que
+     * las cubre, y el comprobador de celdas planificables del add-in se limita, mientras dura, a las escritas de verdad.
+     */
+    async firePlanChanges(win, done) {
+        const blocks = this.cellBlocks(done), orig = win.buildDracoPlanningMeasureCheckers;
+        if (blocks.length < 2 || typeof orig !== "function") {
+            for (const x of blocks) await win.__fireExcelEvent("onChanged", x.r1, x.c1, x.r2, x.c2);
+            return;
+        }
+        const mine = new Set(done.map(x => x.r + "_" + x.c));
+        const c1 = Math.min(...blocks.map(x => x.c1)), c2 = Math.max(...blocks.map(x => x.c2));
+        const r1 = Math.min(...blocks.map(x => x.r1)), r2 = Math.max(...blocks.map(x => x.r2));
+        const step = Math.max(1, Math.floor(20000 / (c2 - c1 + 1)));      // el add-in descarta los cambios de más de 20.000 celdas
+        let checkers = null;                                              // los ejes no cambian entre un aviso y otro
+        win.buildDracoPlanningMeasureCheckers = async function (context, ids) {
+            const key = (ids || []).join(",");
+            if (!checkers || checkers.key !== key) {
+                const own = new Map();
+                (await orig(context, ids)).forEach((check, id) => own.set(id, (r, c) => mine.has(r + "_" + c) && check(r, c)));
+                checkers = { key, own };
+            }
+            return checkers.own;
+        };
+        try {
+            for (let r = r1; r <= r2; r += step) {
+                const e = Math.min(r2, r + step - 1);
+                if (done.some(x => x.r >= r && x.r <= e)) await win.__fireExcelEvent("onChanged", r, c1, e, c2);
+            }
+        } finally { win.buildDracoPlanningMeasureCheckers = orig; }
+    },
+
     /** Celdas sueltas [{ r, c }] -> rectángulos que las cubren exactamente (sin incluir ninguna otra). */
     cellBlocks(list) {
         const rows = new Map();
@@ -1303,10 +1336,7 @@ const DracoTables = {
                     written = true;
                     done.push({ r, c });
                 }
-                // un aviso por bloque de celdas contiguas (no por celda): repartir un total puede tocar cientos
-                await log.step("2. Escribir las celdas en el motor", async () => {
-                    for (const x of this.cellBlocks(done)) await win.__fireExcelEvent("onChanged", x.r1, x.c1, x.r2, x.c2);
-                });
+                await log.step("2. Escribir las celdas en el motor", () => this.firePlanChanges(win, done));
                 const validation = await log.step("3. Validar los cambios", async () => {
                     await win.filterDracoPlanningRealChanges();
                     return win.validateDracoPlanningMandatoryDimensions();
