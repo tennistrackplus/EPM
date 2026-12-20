@@ -3,6 +3,9 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Jerarquías con ramas que se acaban
+- Un nodo puede tener a la vez hijos normales y epígrafes colgados directamente con los niveles siguientes vacíos (p. ej. R1000000 bajo «Total Ingresos»). Antes se repetían nodos o los totales cambiaban; ahora cada subtotal descarta la fila cuyo nivel más profundo viene vacío (HAVING con GROUPING en el motor).
+
 ## Sangría con niveles vacíos
 - En el informe, una fila de jerarquía va un escalón por debajo del padre que se ve, aunque haya niveles vacíos por el medio (solo el pintado; en el add-in y el diseñador, pendiente).
 
