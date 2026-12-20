@@ -3,6 +3,20 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Texto por nivel en las jerarquías
+- En el editor de jerarquías, cada nivel tiene un botón «Tx» para elegir el atributo con su texto, o quitarlo. Se guarda en JERARQUIAS.TEXTOS_JSON.
+- Basta con que un nivel tenga texto para poder elegir «ID y texto» en el informe: los demás enseñan su propio valor.
+- Al abrir una tabla en el diseñador se usa el modelo actual del cubo, no la copia que se guardó con ella.
+
+## Texto de las dimensiones en el modelo del cubo
+- El atributo marcado con 🏷 en la dimensión llega como «Texto» al modelo semántico de las Tablas Draco (antes se perdía).
+- Al guardar planificación se graba siempre la clave, aunque la tabla enseñe también el texto. Si solo se ve el texto, no graba y avisa.
+
+## Actualizar al terminar una carga
+- Al terminar un flujo lanzado desde el informe, se vuelven a leer sus tablas, gráficos y KPIs si se ha cargado algo, aunque se cierre el popup.
+- Una tabla con cambios de planificación sin guardar no se toca hasta guardarlos o descartarlos.
+- Los botones usan la letra de la página y el cursor de la mano.
+
 ## Popups
 - Se abren desde una tarjeta, un botón o una opción del menú, siempre por encima de lo que haya abierto (antes, desde una barra lateral, podían quedar detrás).
 - En diseño se abren como ventana al seleccionarlos en la estructura, igual que la barra lateral, y tienen su misma cabecera.

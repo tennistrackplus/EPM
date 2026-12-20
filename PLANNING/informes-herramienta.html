@@ -1527,7 +1527,7 @@ function dtMount(el){
   dtRender(id);
 }
 function dtLoad(id,force){
-  var b=DTB[id], st=DTS[id]; if(!b||!st) return; st.status='loading'; st.err=null;
+  var b=DTB[id], st=DTS[id]; if(!b||!st) return; st.status='loading'; st.err=null; st.old=false;
   if(st.pend&&Object.keys(st.pend).length){ tuToast('Se han descartado '+Object.keys(st.pend).length+' cambio(s) sin guardar de la planificaci\u00F3n.','info'); st.pend={}; }
   var vars=dvVarsPayload(); /* valores elegidos en los \u00ABSelector de variable\u00BB de la p\u00E1gina */
   st.sig=JSON.stringify([b.ref,vars,dfFiltersFor('tc',b.ref),dfAxisFor('tc',b.ref)]);
@@ -1596,6 +1596,8 @@ function dtGridHtml(g,theme,opt){
       /* separadores gruesos: al empezar los valores y cuando cambia una dimensi\u00F3n exterior */
       GL.vb[nL]=1; for(j=nL+1;j<g.cols;j++){ for(i=0;i<hR-1;i++){ if(pk(i+1,j,true)!==pk(i+1,j-1,true)){ GL.vb[j]=1; break; } } }
       GL.hb[hR]=1; for(i=hR+1;i<g.rows;i++){ for(j=0;j<nL-1;j++){ if(pk(i,j+1,false)!==pk(i-1,j+1,false)){ GL.hb[i]=1; break; } } }
+      /* si cambia en todas las filas (jerarqu\u00EDa con ID y texto) no separa grupos: solo la l\u00EDnea de la cabecera */
+      if(g.rows-hR>2&&Object.keys(GL.hb).length===g.rows-hR){ GL.hb={}; GL.hb[hR]=1; }
       /* columnas de total: alguna cabecera dice Total */
       for(j=nL;j<g.cols;j++) for(i=0;i<hR;i++) if(/^total(es)?\b/i.test(tx(i,j))){ GL.totc[j]=1; break; }
     }
@@ -1878,7 +1880,7 @@ function dtPlSave(id){
   dcall('dt.planSave',pl).then(function(r){
     if(!kr&&kpiDefs().length){ kr=true; kpiReload(); }
     if(DTS[id]!==st) return;
-    st.saving=false; st.pend={}; st.res=r; st.status='ready';
+    st.saving=false; st.old=false; st.pend={}; st.res=r; st.status='ready';
     Object.keys(RUNQ).forEach(function(k){ if(k.indexOf(b.ref+'|')===0) delete RUNQ[k]; });
     tuToast('\u2714 Guardado'+(r&&r.saved?': '+r.saved+' dato'+(r.saved===1?'':'s'):''),'ok');
     dtRender(id);
@@ -2611,7 +2613,7 @@ function flChain(st){
   if(!ch.length) return '<div class="tu-state">Este flujo no tiene pasos.</div>';
   return '<div class="fl-chain">'+ch.map(function(c,i){
     var s=steps[c.id], e=(s&&s.estado)||'PENDIENTE', L=FL_EST[e]||[e,'pend'];
-    return (i?'<span class="fl-arrow" aria-hidden="true">\u2192</span>':'')+'<div class="fl-step fl-'+L[1]+'"'+(s&&s.mensaje?' title="'+esc(s.mensaje)+'"':'')+'><div class="fl-sn">'+(c.name?esc(c.name):'<i>Interfaz eliminada</i>')+'</div><div class="fl-sm"><i class="fl-dot"></i>'+esc(L[0])+(s&&typeof s.filas==='number'?' \u00B7 '+fmt(s.filas,0)+' filas':'')+'</div></div>';
+    return (i?'<span class="fl-arrow" aria-hidden="true">\u2192</span>':'')+'<div class="fl-step fl-'+L[1]+'"'+(s&&s.mensaje?' title="'+esc(s.mensaje)+'"':'')+'><div class="fl-sn">'+(c.name?esc(c.name):'<i>Interfaz eliminada</i>')+'</div><div class="fl-sm"><i class="fl-dot"></i>'+esc(L[0])+(s&&s.filas!=null&&s.filas!==''&&isFinite(Number(s.filas))?' \u00B7 '+fmt(Number(s.filas),0)+(Number(s.filas)===1?' fila':' filas'):'')+'</div></div>';
   }).join('')+'</div>';
 }
 function flMonitor(st){
@@ -2645,13 +2647,41 @@ function flPoll(id,now){
   var st=FLS[id]; if(!st) return; clearTimeout(st.timer);
   var go=function(){
     var el=document.querySelector('.fl[data-fl="'+id+'"]'), b=FLB[id];
-    if(!el||FLS[id]!==st||(st.view!=='monitor'&&!(b&&b.view==='monitor'))) return;
+    if(FLS[id]!==st||(!st.wait&&(!el||(st.view!=='monitor'&&!(b&&b.view==='monitor'))))) return;   /* lo lanzado desde aqu\u00ED se sigue aunque no se mire el monitor */
     dcall('fl.status',{ref:st.ref}).then(function(m){
-      if(FLS[id]!==st) return; st.mon=m; flRender(id);
-      if(m.run&&(m.run.estado==='EN_CURSO'||m.run.estado==='PENDIENTE')) st.timer=setTimeout(go,3000);
-    },function(err){ if(FLS[id]!==st) return; st.mon={err:(err&&err.message)||'error'}; flRender(id); });
+      if(FLS[id]!==st) return; st.mon=m; if(st.view==='monitor'||(b&&b.view==='monitor')) flRender(id);
+      var on=m.run&&(m.run.estado==='EN_CURSO'||m.run.estado==='PENDIENTE');
+      if(st.wait){ st.wait.bad=0; if(!on&&((m.run&&m.run.id===st.wait.id)||++st.wait.n>10)) flDone(st,m); else on=true; }
+      if(on){ clearTimeout(st.timer); st.timer=setTimeout(go,3000); }
+    },function(err){ if(FLS[id]!==st) return; st.mon={err:(err&&err.message)||'error'}; if(st.view==='monitor'||(b&&b.view==='monitor')) flRender(id);
+      if(st.wait&&++st.wait.bad<6){ clearTimeout(st.timer); st.timer=setTimeout(go,3000); } else st.wait=null; });
   };
   if(now) go(); else st.timer=setTimeout(go,3000);
+}
+/* Ha terminado una carga lanzada desde esta p\u00E1gina: si ha grabado algo, se vuelven a leer los datos */
+function flDone(st,m){
+  var run=m.run&&m.run.id===st.wait.id?m.run:null, n=0, some=!run; st.wait=null;
+  if(run) Object.keys(m.steps||{}).forEach(function(k){ var s=m.steps[k]; if(s.estado==='OK'){ var f=Number(s.filas); if(s.filas==null||s.filas===''||!isFinite(f)) some=true; else { n+=f; if(f>0) some=true; } } });
+  if(run&&run.estado==='ERROR') tuToast('La carga ha terminado con error: '+(run.mensaje||'m\u00EDralo en el monitor.'),'bad');
+  else if(run) tuToast('\u2714 Carga completada'+(n?': '+fmt(n,0)+(n===1?' fila':' filas'):''),'ok');
+  if(some) dataReload();
+}
+/* Vuelve a leer las tablas, los gr\u00E1ficos y los KPIs de la p\u00E1gina, con los mismos filtros. Una tabla con cambios de planificaci\u00F3n sin
+   guardar no se toca (se perder\u00EDan): se relee al guardarlos o descartarlos. */
+function dataReload(){
+  RUNQ={}; if(EDIT){ DTS={}; DCS={}; KPV.key=''; return; }
+  var keep=[];
+  Object.keys(DTB).forEach(function(k){ var st=DTS[k], el=dtEl(k); if(!st||st.saving) return;
+    if(Object.keys(st.pend||{}).length||(el&&el.querySelector('input.dt-plin'))){ keep.push(tok(DTB[k].title||DTB[k].refName||'')); if(!st.old){ st.old=true; dtWhenFree(k,st); } return; }
+    dtLoad(k,false); dtRender(k); });
+  Object.keys(DCB).forEach(function(k){ if(DCS[k]){ dcLoad(k,false); dcRender(k); } });
+  if(kpiDefs().length) kpiReload();
+  if(keep.length) tuToast('Hay cambios sin guardar en \u00AB'+keep.join('\u00BB, \u00AB')+'\u00BB: se actualizar\u00E1 cuando los guardes o los descartes.','info');
+}
+function dtWhenFree(id,st){
+  setTimeout(function(){ var el=dtEl(id); if(DTS[id]!==st||!st.old) return;
+    if(st.saving||Object.keys(st.pend||{}).length||(el&&el.querySelector('input.dt-plin'))) return dtWhenFree(id,st);
+    dtLoad(id,false); dtRender(id); },400);
 }
 function flRun(id){
   var st=FLS[id]; if(!st||st.busy||!st.def) return;
@@ -2661,6 +2691,7 @@ function flRun(id){
   st.busy=true; st.busyText=Object.keys(files).length?'Subiendo ficheros y lanzando\u2026':'Lanzando\u2026'; st.errors=[]; flRender(id);
   dcall('fl.run',{ref:st.ref,values:vals,sel:st.sel,files:files}).then(function(r){
     if(FLS[id]!==st) return; st.busy=false; tuToast('\u25B6 \u00AB'+(r&&r.name||st.def.name)+'\u00BB lanzado','ok');
+    st.wait=r&&r.runId?{id:r.runId,n:0,bad:0}:null;
     st.view='monitor'; st.mon=null; flRender(id); flPoll(id,true);
   },function(err){
     if(FLS[id]!==st) return; st.busy=false;
@@ -2673,7 +2704,7 @@ document.addEventListener('click',function(e){
   var box=e.target.closest&&e.target.closest('.fl[data-fl]'); if(!box||EDIT) return;
   var id=box.getAttribute('data-fl'), st=FLS[id]; if(!st) return;
   var tb=e.target.closest('[data-fl-tab]');
-  if(tb){ st.view=tb.getAttribute('data-fl-tab'); if(st.view==='monitor'){ st.mon=st.mon||null; flRender(id); flPoll(id,true); } else { clearTimeout(st.timer); flRender(id); } return; }
+  if(tb){ st.view=tb.getAttribute('data-fl-tab'); if(st.view==='monitor'){ st.mon=st.mon||null; flRender(id); flPoll(id,true); } else { if(!st.wait) clearTimeout(st.timer); flRender(id); } return; }
   var a=e.target.closest('[data-fl-act]'); if(!a) return;
   var act=a.getAttribute('data-fl-act');
   if(act==='run') return flRun(id);
@@ -4448,8 +4479,9 @@ tr[data-act="cross"]{cursor:pointer}tr[data-act="cross"]:hover td{background:col
 [data-hid]{opacity:.42;outline:1.5px dashed var(--muted);outline-offset:4px}
 .btng{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 /* bot\u00F3n secundario de un grupo de botones: legible sobre fondo claro (btn-ghost es para fondos oscuros) */
-.btng .btn-sec{background:var(--surface);color:var(--ink);border:1px solid var(--line);box-shadow:none}
-.btng .btn-sec:hover{border-color:var(--brand);color:var(--brand)}
+.btng .btn{font-family:inherit;cursor:pointer}
+.btng .btn-sec{background:var(--surface);color:var(--brand);border:1px solid var(--brand);box-shadow:none}
+.btng .btn-sec:hover{background:color-mix(in srgb,var(--brand) 8%,var(--surface))}
 .tone-dark .btng .btn-sec{background:transparent;color:#fff;border-color:rgba(255,255,255,.4)}
 .pp{position:fixed;inset:0;z-index:550;display:flex;align-items:center;justify-content:center;padding:4vh 16px;background:rgba(15,23,42,.45);animation:ppin .18s ease}
 .pp[hidden]{display:none!important}html.pp-on{overflow:hidden}
