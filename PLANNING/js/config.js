@@ -44,6 +44,12 @@ const DracoConfig = {
     // Ejecución de flujos (flow_run.html) — ver js/storage.js y
     // python/flow_runner.py.
     // ---------------------------------------------------------
+    // Dónde se ejecutan los flujos de carga:
+    //   "browser" = en el navegador, solo con la sesión de BigQuery (sin bucket ni Cloud Run; js/flow-local.js).
+    //               La pestaña debe seguir abierta y es para ficheros pequeños.
+    //   "cloud"   = con bigqueryUploadBucket + flowRunnerHttpEndpoint (hay que desplegarlos; README, 7ter).
+    flowRunnerMode: "browser",
+
     // Endpoint HTTP propio (Cloud Run / Cloud Function) que envuelva flow_runner.py.
     // Recibe POST { flujo_id, variables, run_id } y devuelve el mismo JSON
     // que flow_runner.run_flow(). Ver python/cloud_run_main.py (ya viene

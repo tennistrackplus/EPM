@@ -19,6 +19,8 @@ const Storage = {
      * 'ruta_storage' del paso de fichero del flujo).
      */
     async upload(file, storagePath, onProgress) {
+        // Ejecución en el navegador: el fichero no se sube a ningún sitio (ver js/flow-local.js).
+        if (window.FlowLocal && FlowLocal.enabled()) return FlowLocal.keep(file, storagePath);
         return this.uploadViaPut(file, storagePath);
     },
 

@@ -549,6 +549,8 @@ const FlowRun = {
 
     /** Invoca python/flow_runner.py a través del endpoint HTTP propio (Cloud Run). */
     async callOrchestrator(flujoId, variables, runId) {
+        // Por defecto el flujo se ejecuta en el navegador, sin Cloud Run (ver js/flow-local.js).
+        if (window.FlowLocal && FlowLocal.enabled()) return FlowLocal.start(flujoId, variables, runId);
         if (DracoConfig.flowRunnerHttpEndpoint) {
             // El orquestador exige el token OAuth del usuario y ejecuta el flujo
             // con SUS permisos (ver python/cloud_run_main.py).
@@ -630,7 +632,7 @@ const FlowRun = {
             const card = `
                 <div class="flow-chain-card flow-run-step flow-run-step--${estado.toLowerCase()}" title="${info && info.MENSAJE ? UI.escapeHtml(info.MENSAJE) : ""}">
                     <div class="flow-chain-card-name">${iface ? UI.escapeHtml(iface.name) : "<em>Interfaz eliminada</em>"}</div>
-                    <div class="flow-chain-card-meta">${this.stepStatusLabel(estado)}${info && typeof info.FILAS === "number" ? ` · ${info.FILAS} filas` : ""}</div>
+                    <div class="flow-chain-card-meta">${this.stepStatusLabel(estado)}${info && info.FILAS !== null && info.FILAS !== undefined ? ` · ${info.FILAS} filas` : ""}</div>
                 </div>`;
             const arrow = idx < this.flow.chain.length - 1 ? `<div class="flow-chain-arrow">→</div>` : "";
             return card + arrow;
