@@ -3,6 +3,10 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## El diseñador lee el modelo de Planning
+- El modelo del cubo se lee de sus dimensiones y jerarquías (con sus textos); el .lkml de GitHub solo si eso falla.
+- Al abrir el diseñador se vuelve a leer, para que salga lo cambiado sin recargar la página.
+
 ## Texto por nivel en las jerarquías
 - En el editor de jerarquías, cada nivel tiene un botón «Tx» para elegir el atributo con su texto, o quitarlo. Se guarda en JERARQUIAS.TEXTOS_JSON.
 - Basta con que un nivel tenga texto para poder elegir «ID y texto» en el informe: los demás enseñan su propio valor.
