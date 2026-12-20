@@ -3,8 +3,16 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Flujos de carga sin instalar nada
+- Los flujos se ejecutan en el navegador, solo con la sesión de BigQuery (`js/flow-local.js`): sin bucket ni Cloud Run. También desde los informes. Se elige en `js/config.js`, `flowRunnerMode`: `"browser"` (por defecto) o `"cloud"` (como antes).
+- Lee CSV, Excel y JSON; admite campo, constante, variable y fórmula, y los filtros. Las medidas sin mapear van a 0.
+- Antes de grabar comprueba números, fechas y que los valores existan en sus dimensiones; dice la línea y el motivo. Cada paso graba todas sus filas o ninguna.
+- Cada ejecución añade filas. La pestaña debe seguir abierta; no sirve para flujos programados ni ficheros grandes (unos 8 MB de datos).
+- El Monitor muestra las filas cargadas en cada paso (antes no salían).
+
 ## Guardar repartos grandes
 - Al repartir un total en muchas celdas, el motor releía los ejes y repintaba la hoja una vez por celda. Ahora lo hace una sola vez. Se graba exactamente lo mismo.
+- Al guardar sale «Guardando…» hasta que los datos están grabados y «Actualizando…» mientras se relee la tabla.
 
 ## Un filtro para varios modelos semánticos
 - En cada filtro, **También en otros modelos**: modelo y campo equivalente (`"maps": [{cube, dim, attr, pick}]`). Cada tabla, gráfico o KPI marcado usa el campo de su modelo.

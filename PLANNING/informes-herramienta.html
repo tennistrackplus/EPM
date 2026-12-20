@@ -1870,7 +1870,11 @@ function dtPlSave(id){
   var fl=dfFiltersFor('tc',b.ref); if(fl.length) pl.filters=fl;
   var ax=dfAxisFor('tc',b.ref); if(ax) pl.axis=ax;
   /* los KPIs se piden en cuanto los datos est\u00E1n grabados, a la vez que se relee la tabla (antes ver\u00EDan lo anterior) */
-  if(KPHOLD) dcall('dt.planSaved',{tk:tk}).then(function(ok){ if(ok&&!kr){ kr=true; kpiReload(); } },function(){});
+  dcall('dt.planSaved',{tk:tk}).then(function(ok){
+    if(!ok) return;
+    if(DTS[id]===st&&st.saving){ st.saving='upd'; var el=dtEl(id); if(el) [].forEach.call(el.querySelectorAll('.dt-veil-t,[data-dt-act="pl-save"]'),function(n){ n.textContent=dtSvTxt(st); }); }
+    if(!kr&&kpiDefs().length){ kr=true; kpiReload(); }
+  },function(){});
   dcall('dt.planSave',pl).then(function(r){
     if(!kr&&kpiDefs().length){ kr=true; kpiReload(); }
     if(DTS[id]!==st) return;
@@ -1890,11 +1894,13 @@ function dtPlSave(id){
 /* Al refrescar una tabla que ya se ve NO se quita: se queda en su sitio con un velo semitransparente y la pastilla
    "Actualizando\u2026" encima (sin saltos de tama\u00F1o). El velo aparece con un peque\u00F1o retardo (CSS) para que un
    refresco r\u00E1pido no parpadee. Solo la primera carga, sin nada que mostrar, usa el aviso "Cargando datos\u2026". */
-function dtVeil(el,on){
+/* al guardar: "Guardando\u2026" hasta que est\u00E1 grabado y "Actualizando\u2026" mientras se relee la tabla */
+function dtSvTxt(st){ return st&&st.saving&&st.saving!=='upd'?'Guardando\u2026':'Actualizando\u2026'; }
+function dtVeil(el,on,txt){
   var v=el.querySelector(':scope > .dt-veil');
   if(on){
     el.classList.add('dt-busy'); el.setAttribute('aria-busy','true');
-    if(!v) el.insertAdjacentHTML('beforeend','<div class="dt-veil" role="status" aria-live="polite"><span class="dt-veil-pill"><span class="tu-spin"></span>Actualizando\u2026</span></div>');
+    if(!v) el.insertAdjacentHTML('beforeend','<div class="dt-veil" role="status" aria-live="polite"><span class="dt-veil-pill"><span class="tu-spin"></span><span class="dt-veil-t">'+(txt||'Actualizando\u2026')+'</span></span></div>');
   } else {
     el.classList.remove('dt-busy'); el.removeAttribute('aria-busy');
     if(v) v.remove();
@@ -1916,7 +1922,7 @@ function dtTableHtml(b,res,extra,st){
     bar='<div class="dt-planbar"><span class="dt-plinfo">\u270E Planificaci\u00F3n: escribe un valor, +10 o +15%. En un total o un nodo se reparte entre su detalle</span><span class="tu-sp"></span>'
       +(np?'<span class="tu-dirty">\u25CF '+np+' cambio'+(np===1?'':'s')+' sin guardar</span>':'')
       +'<button type="button" class="tu-btn" data-dt-act="pl-discard"'+(np&&!sv?'':' disabled')+'>Descartar</button>'
-      +'<button type="button" class="tu-btn tu-pri" data-dt-act="pl-save"'+(np&&!sv?'':' disabled')+'>'+(sv?'Guardando\u2026':'Guardar')+'</button></div>';
+      +'<button type="button" class="tu-btn tu-pri" data-dt-act="pl-save"'+(np&&!sv?'':' disabled')+'>'+(sv?dtSvTxt(st):'Guardar')+'</button></div>';
   }
   return head+bar+(extra||'')+warn+'<div class="'+(excel?'tu-wrap ':'')+'dt-wrap'+(excel?'':' dt-theme')+(gridl?' dt-gridl':'')+accCls+'"'+((mh>0||accSt)?' style="'+accSt+(mh>0?'max-height:'+mh+'px':'')+'"':'')+'>'+dtGridHtml(g,!excel,{grid:gridl,widths:dtColWidths(b).widths,all:dtColWidths(b).all,hAl:b.hAlign||'',dAl:b.dAlign||'',pend:(st&&st.pend)||null,agg:st?dtPlAgg(st):null,plan:!!(g&&g.planning&&!EDIT),heat:b.heat||'',heatInv:!!b.heatInvert,heatCols:b.heatCols||''})+'</div>'
     +(b.insight?'<div class="insight">'+inl(b.insight)+'</div>':'');   /* conclusi\u00F3n bajo la tabla (como en los gr\u00E1ficos) */
@@ -1947,7 +1953,7 @@ function dtRender(id){
     el.innerHTML=(b.title?'<div class="tu-head"><h3>'+esc(tok(b.title))+'</h3></div>':'')+'<div class="tu-state tu-bad">'+esc(tuErrText(st.err))+'<div class="tu-retry"><button type="button" class="tu-btn" data-dt-act="retry">Reintentar</button></div></div>';
     return;
   }
-  keep(dtTableHtml(b,res,'',st)); if(st.saving) dtVeil(el,true);   /* guardando: el velo sigue aunque la p\u00E1gina se repinte */
+  keep(dtTableHtml(b,res,'',st)); if(st.saving) dtVeil(el,true,dtSvTxt(st));   /* guardando: el velo sigue aunque la p\u00E1gina se repinte */
 }
 document.addEventListener('click',function(e){
   var t=e.target; if(!t||!t.closest) return;
