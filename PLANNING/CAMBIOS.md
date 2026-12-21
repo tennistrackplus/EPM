@@ -13,6 +13,10 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - **Contraer y expandir en tablas con un eje fijo (modo híbrido):** las filas de la jerarquía se pintan como lista con sangría, sin ▾/▸ para plegar nodos.
 - **Minigráfico de KPIs: una sola consulta.** Las tendencias se piden con una consulta por KPI, una detrás de otra; juntarlas como los valores (una consulta, una columna por KPI, agrupada por periodo).
 
+## KPIs calculados: SI, comparaciones y ABS
+- La fórmula de un KPI calculado admite `SI(condición; sí; no)` (o `IF`), las comparaciones `= <> < > <= >=` (1 si se cumple, 0 si no) y `ABS(x)`. Los argumentos van separados por `;` y los decimales pueden llevar coma (`0,5`).
+- Ejemplo: escenarios sin diferencia = `SI(ABS(CONC_DIF_TOTAL) < 0,5; 1; 0) + SI(ABS(CONC_DIF_ORG) < 0,5; 1; 0) + …`. Si algún KPI de la fórmula no tiene valor, el calculado sale vacío.
+
 ## Monitor de la función al lanzarla desde un botón
 - Con la acción «Ejecutar función» en un botón o una tarjeta, los bloques «Función de Planning» de esa misma función que haya en la página siguen la ejecución en su monitor (consultan el estado cada 3 s y una vez más al terminar). Uso típico: botón «Conciliar» que abre el popup con el monitor y lanza la función.
 

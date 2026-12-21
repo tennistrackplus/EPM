@@ -918,19 +918,31 @@ function kpiRefresh(){ KPV.key=''; kpiEnsure(); if(KPV.status==='loading') setTi
    parpadear el selector y que la tabla no mostrara el velo de \u00ABActualizando\u00BB. */
 /* KPI pendiente de recalcular: su valor anterior ya no vale (le afecta lo que ha cambiado) */
 /* ---- KPI calculados: f\u00F3rmula sobre otros KPIs (por su nombre): + - * / ( ) y n\u00FAmeros ---- */
-function kpiCalcRefs(expr){ var out=[]; String(expr||'').replace(/[A-Za-z_][A-Za-z0-9_]*/g,function(n){ if(out.indexOf(n.toUpperCase())<0) out.push(n.toUpperCase()); return n; }); return out; }
+/* Funciones de la f\u00F3rmula de un KPI calculado (no son KPIs): SI/IF(condici\u00F3n; s\u00ED; no), ABS(x) */
+var KPI_FN={SI:'IF',IF:'IF',ABS:'ABS'};
+function kpiCalcNames(expr,fn){ String(expr||'').replace(/[A-Za-z_][A-Za-z0-9_]*(?=\s*(\()?)/g,function(n,par){ if(!(par&&KPI_FN[n.toUpperCase()])) fn(n); return n; }); }
+function kpiCalcRefs(expr){ var out=[]; kpiCalcNames(expr,function(n){ if(out.indexOf(n.toUpperCase())<0) out.push(n.toUpperCase()); }); return out; }
 function kpiEval(expr,val){
   var t=String(expr||''), i=0;
   var sp=function(){ while(i<t.length&&/\s/.test(t[i])) i++; };
   var prim=function(){ sp(); var ch=t[i];
-    if(ch==='('){ i++; var v=add(); sp(); if(t[i]!==')') throw 0; i++; return v; }
+    if(ch==='('){ i++; var v=cmp(); sp(); if(t[i]!==')') throw 0; i++; return v; }
     if(ch==='-'){ i++; var u=prim(); return u==null?null:-u; }
     var m=/^\d+(?:[.,]\d+)?/.exec(t.slice(i)); if(m){ i+=m[0].length; return Number(m[0].replace(',','.')); }
-    var n=/^[A-Za-z_][A-Za-z0-9_]*/.exec(t.slice(i)); if(n){ i+=n[0].length; return val(n[0].toUpperCase()); }
+    var n=/^[A-Za-z_][A-Za-z0-9_]*/.exec(t.slice(i)); if(n){ i+=n[0].length; var f=KPI_FN[n[0].toUpperCase()]; sp();
+      if(f&&t[i]==='('){                                     /* SI(cond; s\u00ED; no) / ABS(x); argumentos separados por ; */
+        i++; var a=[cmp()]; sp(); while(t[i]===';'){ i++; a.push(cmp()); sp(); } if(t[i]!==')') throw 0; i++;
+        if(f==='ABS'){ if(a.length!==1) throw 0; return a[0]==null?null:Math.abs(a[0]); }
+        if(a.length!==3) throw 0; return a[0]==null?null:(a[0]?a[1]:a[2]);
+      }
+      return val(n[0].toUpperCase()); }
     throw 0; };
   var mul=function(){ var a=prim(); for(;;){ sp(); var o=t[i]; if(o!=='*'&&o!=='/') return a; i++; var b=prim(); if(a==null||b==null) a=null; else if(o==='*') a=a*b; else a=b===0?null:a/b; } };
   var add=function(){ var a=mul(); for(;;){ sp(); var o=t[i]; if(o!=='+'&&o!=='-') return a; i++; var b=mul(); a=(a==null||b==null)?null:(o==='+'?a+b:a-b); } };
-  try{ var r=add(); sp(); if(i<t.length) return null; return (r==null||!isFinite(r))?null:r; }catch(e){ return null; }
+  /* comparaciones (= <> < > <= >=): 1 si se cumple, 0 si no */
+  var cmp=function(){ var a=add(); sp(); var m=/^(<>|<=|>=|=|<|>)/.exec(t.slice(i)); if(!m) return a; i+=m[0].length; var b=add(); if(a==null||b==null) return null;
+    var o=m[0]; return (o==='='?a===b:o==='<>'?a!==b:o==='<'?a<b:o==='>'?a>b:o==='<='?a<=b:a>=b)?1:0; };
+  try{ var r=cmp(); sp(); if(i<t.length) return null; return (r==null||!isFinite(r))?null:r; }catch(e){ return null; }
 }
 /* valor num\u00E9rico de un KPI (normal o calculado); depth evita ciclos */
 function kpiNum(k,depth){
@@ -5130,7 +5142,7 @@ function validate(spec){
   (Array.isArray(spec.dracoFilters)?spec.dracoFilters:[]).forEach(function(f,i){ if(f&&f.maps!==undefined&&!Array.isArray(f.maps)) e.push('dracoFilters['+i+']: "maps" debe ser una lista de {cube, dim, attr}.'); });
   /* KPIs calculados y comparaciones: los KPIs a los que se refieren deben existir (en dracoKpis o en dracoKpisNew) */
   (Array.isArray(spec.dracoKpisNew)?spec.dracoKpisNew:[]).concat(Array.isArray(spec.dracoKpis)?spec.dracoKpis:[]).forEach(function(k){ if(!k) return;
-    if(k.calc) String(k.calc).replace(/[A-Za-z_][A-Za-z0-9_]*/g,function(n){ if(!kpiNames[n.toUpperCase()]) e.push('El KPI '+k.name+' usa '+n+' en su f\u00F3rmula, pero no hay ning\u00FAn KPI con ese nombre.'); return n; });
+    if(k.calc) String(k.calc).replace(/[A-Za-z_][A-Za-z0-9_]*(?=\s*(\()?)/g,function(n,par){ if(par&&/^(SI|IF|ABS)$/i.test(n)) return n; if(!kpiNames[n.toUpperCase()]) e.push('El KPI '+k.name+' usa '+n+' en su f\u00F3rmula, pero no hay ning\u00FAn KPI con ese nombre.'); return n; });   /* SI/IF/ABS son funciones (KPI_FN en la p\u00E1gina) */
     ['vsPpto','vsLy'].forEach(function(f){ if(k[f]&&!kpiNames[String(k[f]).toUpperCase()]) e.push('El KPI '+k.name+' se compara ("'+f+'") con '+k[f]+', que no es ning\u00FAn KPI.'); });
   });
   if(spec.dracoKpis!==undefined){
