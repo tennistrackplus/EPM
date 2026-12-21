@@ -1464,6 +1464,12 @@ const DracoTables = {
         const up = (x) => String(x || "").toUpperCase();
         const dims = {}, meas = {};
         (model.fields || []).forEach(f => { if (f.type === "DIMENSION") dims[up(f.name)] = f; else if (f.type === "MEASURE") meas[up(f.name)] = f; });
+        // atributo de una dimensión; las de la tabla de hechos sin atributos (p. ej. ESCENARIO_DEST) se usan como DIM.DIM (su columna)
+        const attrOf = (dim, name) => {
+            if (!dim) return null;
+            const l = dim.attributes || [];
+            return l.find(x => up(x.name) === up(name)) || (!l.length && up(name) === up(dim.name) ? { name: dim.name } : null);
+        };
         const sub = d.subtotals === true || d.subtotals === "X";
         const fieldOptions = {};
         const OPT_KEYS = ["allMembers", "leavesOnly", "displayMode", "showTotals"];
@@ -1494,7 +1500,7 @@ const DracoTables = {
                     fieldOpts(ref, zone, dim.name, h.name, true);
                     return;
                 }
-                const a = (dim.attributes || []).find(x => up(x.name) === up(r.attr));
+                const a = attrOf(dim, r.attr);
                 if (!a) { errors.push(`«${d.name || d.key}»: la dimensión ${dim.name} no tiene el atributo «${r.attr}».`); return; }
                 entries.push([dim.name, a.name, 1, "", sub ? "X" : "", ""]);
                 items.push({ dimension: dim.name, name: a.name, isHierarchy: false });
@@ -1531,7 +1537,7 @@ const DracoTables = {
                 if (!keys.length) { errors.push(`«${d.name || d.key}»: la columna «${lb}» necesita "value" o "formula".`); return; }
                 keys.forEach(k => {
                     const r = this.parseFieldRef(k), dim = dims[up(r.dim)];
-                    const a = dim && (dim.attributes || []).find(x => up(x.name) === up(r.attr));
+                    const a = attrOf(dim, r.attr);
                     if (!a) { errors.push(`«${d.name || d.key}»: en la columna «${lb}», «${k}» no es un campo del cubo.`); return; }
                     const fk = dim.name + "|" + a.name;
                     if (!stFields.some(f => f.key === fk)) stFields.push({ key: fk, dim: dim.name, attr: a.name });
@@ -1582,7 +1588,7 @@ const DracoTables = {
                 filters.push({ dimension: dim.name, name: h.name, isHierarchy: true, realAttribute: "", value: JSON.stringify({ mode: "list", items, excludeItems }) });
                 return;
             }
-            const a = dim && (dim.attributes || []).find(x => up(x.name) === up(r.attr));
+            const a = attrOf(dim, r.attr);
             if (!a) { errors.push(`«${d.name || d.key}»: el filtro «${k}» no es un campo del cubo.`); return; }
             // { values, exclude }: incluir y/o excluir valores (como el diálogo de filtro del diseñador)
             if (fv && typeof fv === "object" && !Array.isArray(fv)) {
