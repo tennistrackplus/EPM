@@ -6664,7 +6664,7 @@ function filterAndCompactDracoAxis(dict, count, collapsedSet, flags, options) {
     items.forEach(item => {
         item.runDepth = runs.map(run => {
             let d = 0;
-            for (const k of run) { if (isNullAt(item.V, k)) break; d++; }
+            run.forEach((k, i) => { if (!isNullAt(item.V, k)) d = i + 1; });   // [Tablas Draco] con niveles vacíos por el medio, hasta el último con valor (si no, una hoja colgada parecía un nodo con hijos: ▾)
             return d;
         });
     });
@@ -13496,7 +13496,7 @@ function dracoPlanningCrossItemsForCellDynamic(ctx, cellAddr, atributesGrid) {
                 const text = String(rr.text[localRow][c]).replace(DRACO_GLYPH_PREFIX, "");
                 const physCol = rr.columnIndex + c + 1; // physical row = row (ver comentario en el módulo)
                 const cacheKey = row + "_" + physCol;
-                items.push({ dim: field.dim, attr: field.attr, value: resolveValue(cacheKey, field.dim, currentValue, text) });
+                items.push(dracoWithIdPartner(cache, cacheKey, { dim: field.dim, attr: field.attr, value: resolveValue(cacheKey, field.dim, currentValue, text) }));   // [Tablas Draco]
             }
         }
     }
@@ -13517,12 +13517,29 @@ function dracoPlanningCrossItemsForCellDynamic(ctx, cellAddr, atributesGrid) {
                 const text = String(cr.text[r][localCol]).replace(DRACO_GLYPH_PREFIX, "");
                 const physRow = cr.rowIndex + r + 1; // physical col = col (ver comentario en el módulo)
                 const cacheKey = physRow + "_" + col;
-                items.push({ dim: field.dim, attr: field.attr, value: resolveValue(cacheKey, field.dim, currentValue, text) });
+                items.push(dracoWithIdPartner(cache, cacheKey, { dim: field.dim, attr: field.attr, value: resolveValue(cacheKey, field.dim, currentValue, text) }));   // [Tablas Draco]
             }
         }
     }
 
     return items;
+}
+
+// [Tablas Draco] Celda de texto (columna de texto de «Texto» / «ID y texto»): se añade el código que la acompaña en la
+// misma fila de la consulta (idAttr/idValue, guardado al pintar en DracoAxisCrossValues), para poder grabar aunque
+// solo se vea el texto. Quien no lo use, lo ignora.
+function dracoWithIdPartner(cache, cacheKey, item) {
+    const c = cache ? cache.get(cacheKey) : null;
+    if (!c) return item;
+    const up = (s) => String(s || "").trim().toUpperCase();
+    if (c.idAttr && c.idValue !== undefined && c.idValue !== null && c.idValue !== "") {          // «ID y texto»
+        item.idAttr = c.idAttr;
+        item.idValue = c.idValue;
+    } else if (c.attr && up(c.dim) === up(item.dim) && up(c.attr) !== up(item.attr)) {           // «Texto»: la celda guarda el ID al que sustituye
+        item.idAttr = c.attr;
+        item.idValue = c.value;
+    }
+    return item;
 }
 
 function dracoPlanningCrossTextForCellDynamic(ctx, cellAddr) {
