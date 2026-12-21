@@ -3,6 +3,21 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Pendientes
+- **Cabeceras de columna corridas con «ID y texto» en filas:** con la jerarquía en «ID y texto» hay dos columnas de etiquetas, pero al crear la tabla desde la definición del .draco (`createFromSpec`) las cabeceras de columna se colocan como si hubiera una sola: quedan una columna a la izquierda y, al guardar, el dato puede grabarse en la columna equivocada (en la simulación, el de B2C fue a «TOTAL»). Comprobar si pasa también en la tabla real.
+- **Llevar al add-in** los cambios del motor y del pintado: textos por nivel en jerarquías, guardar con «ID y texto» y con «Texto», sangría vista, ramas vacías e icono ▾ en hojas colgadas.
+- **GROUPING SETS repetidos:** en el informe de Ajustes, 206 conjuntos de los que solo 30 son distintos (ya estaba antes del v22); quitarlos ahorraría trabajo a BigQuery sin cambiar el resultado (hay SELECT DISTINCT).
+- Modelo de KPIs «Ajustes» del .draco sin TEXTO en BIC_ZCEPGN.
+- **Informes con los dos ejes estáticos:** si filas y columnas filtran por atributos con el mismo nombre de dimensiones distintas, la consulta (BASE/TAGGED con ROW_IDS y COLUMN_IDS) podría dar el mismo «ambiguous» que tenían los híbridos. No probado; corregirlo igual si aparece.
+- **Tarjetas con etiqueta según el valor:** la etiqueta pequeña de una tarjeta es texto fijo (no admite $$KPI$$ ni cambia de color). Para la conciliación haría falta que dijera «Diferencias»/«Sin diferencias» según el KPI de diferencia y que se pusiera en rojo si no es 0. Los contadores de arriba del panel (Escenarios OK, Con diferencias, Sociedades afectadas) siguen siendo fijos por lo mismo.
+
+## Tablas desde el .draco con dimensiones de la tabla de hechos
+- `dracoNew` (tablas que se crean al importar el .draco) no aceptaba filtros ni campos de dimensiones de la tabla de hechos sin atributos (p. ej. `ESCENARIO_DEST.ESCENARIO_DEST`, `ZCMEASURE.ZCMEASURE`): «no es un campo del cubo». Ahora se usan como DIM.DIM, igual que en los KPIs y en el motor.
+
+## Informes híbridos: columnas con el mismo nombre (add-in y web)
+- Con líneas estáticas que filtran por un atributo (p. ej. BIC_ZCEPGN.NIVEL_1 = «Total Ingresos» / «TOTAL_INGRESOS_CONSO») y en el eje dinámico otra dimensión con un atributo del mismo nombre (la jerarquía de SOCIEDAD_REP con nivel_1…), BigQuery daba «Column name nivel_1 is ambiguous» (no distingue mayúsculas). Ahora esa columna de las condiciones se llama ATRIBUTO_DIMENSION (NIVEL_1_BIC_ZCEPGN) en la consulta. Sin nombres repetidos, el SQL es el de siempre.
+- Cambio en el motor del add-in (`ADDIN/src/js/commands.js`, sube la versión de caché en `taskpane.html` y `commands.html`) y, por tanto, en la copia web (`tablas-draco`).
+
 ## Planificar con la jerarquía en modo «Texto»
 - Antes, si de una dimensión solo se veía el texto, guardar daba «la tabla solo enseña el texto de …». Ahora se graba con el código que acompaña a ese texto en la misma fila de la consulta (la consulta lo trae aunque no se vea), igual que en «ID y texto». El aviso solo sale si no hay código (no debería pasar).
 - Motor: cada dato que se graba lleva también ese código (`dracoWithIdPartner`); al guardar (`planWithoutTexts`) se usa en lugar del texto.
@@ -15,7 +30,7 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - Un nodo puede tener a la vez hijos normales y epígrafes colgados directamente con los niveles siguientes vacíos (p. ej. R1000000 bajo «Total Ingresos»). Antes se repetían nodos o los totales cambiaban; ahora cada subtotal descarta la fila cuyo nivel más profundo viene vacío. Se filtra en una consulta exterior con GROUPING como columnas (BigQuery no admitía el HAVING cuando el nivel y su texto son la misma columna).
 
 ## Sangría con niveles vacíos
-- En el informe, una fila de jerarquía va un escalón por debajo del padre que se ve, aunque haya niveles vacíos por el medio (solo el pintado; en el add-in y el diseñador, pendiente).
+- En el informe, una fila de jerarquía va un escalón por debajo del padre que se ve, aunque haya niveles vacíos por el medio (solo el pintado; el diseñador ya la usa desde el v28; en el add-in, pendiente).
 
 ## El diseñador lee el modelo de Planning
 - El modelo del cubo se lee de sus dimensiones y jerarquías (con sus textos); el .lkml de GitHub solo si eso falla.
