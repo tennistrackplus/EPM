@@ -11,6 +11,11 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - **Informes con los dos ejes estáticos:** si filas y columnas filtran por atributos con el mismo nombre de dimensiones distintas, la consulta (BASE/TAGGED con ROW_IDS y COLUMN_IDS) podría dar el mismo «ambiguous» que tenían los híbridos. No probado; corregirlo igual si aparece.
 - **Tarjetas con etiqueta según el valor:** la etiqueta pequeña de una tarjeta es texto fijo (no admite $$KPI$$ ni cambia de color). Para la conciliación haría falta que dijera «Diferencias»/«Sin diferencias» según el KPI de diferencia y que se pusiera en rojo si no es 0. Los contadores de arriba del panel (Escenarios OK, Con diferencias, Sociedades afectadas) siguen siendo fijos por lo mismo.
 
+## Tarjetas con varias acciones y acción «Filtrar Tablas y KPIs Draco»
+- **Tarjetas:** cada tarjeta tiene **Acciones al pulsar la tarjeta**, con la misma ventana que los botones (se ejecutan en orden). Si tiene acciones, al pulsarla se ejecutan ellas y no el enlace. En el JSON: `"actions": [...]` en el elemento de `cards`.
+- **Acción nueva «Filtrar Tablas y KPIs Draco»** (botones, tarjetas y etiquetas): cubo, campo, valor y a qué Tablas, Gráficos y KPIs Draco se aplica. Sustituye lo que esos objetos filtren por ese campo (también el filtro de la barra) y se mantiene hasta que otra acción lo cambie; «Todos» lo quita. No se ve en la barra. En el JSON: `{ "t": "filter", "cube", "dim", "attr", "value", "objs": [{ "k": "tc"|"kpi", "id" }] }`.
+- Ejemplo: una tarjeta que filtra Escenario = REAL y abre un popup.
+
 ## Tablas desde el .draco con dimensiones de la tabla de hechos
 - `dracoNew` (tablas que se crean al importar el .draco) no aceptaba filtros ni campos de dimensiones de la tabla de hechos sin atributos (p. ej. `ESCENARIO_DEST.ESCENARIO_DEST`, `ZCMEASURE.ZCMEASURE`): «no es un campo del cubo». Ahora se usan como DIM.DIM, igual que en los KPIs y en el motor.
 
