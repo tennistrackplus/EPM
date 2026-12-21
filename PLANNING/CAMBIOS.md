@@ -13,6 +13,11 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - **Minigráfico de KPIs: columna del periodo.** Un KPI que entra en un KPI calculado con minigráfico debería usar la columna de periodo del calculado si él no tiene una propia. Hoy, sin indicarla, es `PERIODO`, que en `bqv_reporting` no existe (allí es `FISCPER`): «Name PERIODO not found inside f». Mientras tanto, poner `FISCPER` en «Columna del periodo en el cubo».
 - **Minigráfico de KPIs: una sola consulta.** Las tendencias se piden con una consulta por KPI, una detrás de otra; juntarlas como los valores (una consulta, una columna por KPI, agrupada por periodo).
 
+## Bloque «Función de Planning»
+- Nuevo bloque en Datos (solo dentro de Draco Planning): la pantalla de una función de Draco ▸ Funciones con sus variables, ▶ Ejecutar y el monitor de la última ejecución (estado, inicio y mensaje de error). Es el mismo bloque y aspecto que «Flujo de carga» (`flowRun` con `src:'fn'`).
+- Se lanza sin esperar (`fn.start`) y el monitor sigue `FUNCIONES_RUNS` cada 3 s (`fn.status`). Al terminar bien vuelve a leer tablas, gráficos y KPIs de la página, como al terminar una carga.
+- Uso típico: un popup con este bloque, abierto desde un botón o una tarjeta con la acción «Abrir popup».
+
 ## KPIs: tendencia solo cuando hace falta
 - Un KPI que se usa en un KPI calculado ya no pide su tendencia siempre: solo si ese calculado tiene minigráfico. Antes, en el informe de Ajustes, cada cambio de filtro lanzaba 1 consulta de valores y 16 de tendencia (una tras otra, y fallando por la columna `PERIODO`); ahora, 1.
 
