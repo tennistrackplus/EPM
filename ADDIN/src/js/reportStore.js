@@ -687,11 +687,12 @@
             if (visibleLevels && !visibleLevels.includes(nivel)) continue;
             const t = hier.levels[i].textAttribute;
             const attr = t ? attrs.find(a => a.enabled && _up(a.name) === _up(t)) : null;
-            if (!attr || levelAttrs.has(_up(attr.name)) || used.has(_up(attr.name))) return null;
+            // [Tablas Draco] un nivel sin texto propio enseña su mismo valor
+            if (!attr || levelAttrs.has(_up(attr.name)) || used.has(_up(attr.name))) { out[nivel] = hier.levels[i].attribute; continue; }
             used.add(_up(attr.name));
             out[nivel] = attr.name;
         }
-        return Object.keys(out).length ? out : null;
+        return used.size ? out : null;
     }
 
     /**

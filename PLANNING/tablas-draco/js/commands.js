@@ -5453,7 +5453,8 @@ function dracoEmptyLevelParts(tuples) {
 function dracoEmptyLevelWrap(select, rest, tuples) {
     const p = dracoEmptyLevelParts(tuples);
     if (!p) return select + rest;
-    return "SELECT * EXCEPT (" + p.names.join(", ") + ") FROM (" + CRLF + select + p.sel + rest + CRLF + ") DRC_EL" + CRLF + "WHERE " + p.where;
+    const exceptKw = (typeof Provider !== "undefined" && Provider.isSnowflake && Provider.isSnowflake()) ? "EXCLUDE" : "EXCEPT";   // Snowflake: * EXCLUDE
+    return "SELECT * " + exceptKw + " (" + p.names.join(", ") + ") FROM (" + CRLF + select + p.sel + rest + CRLF + ") DRC_EL" + CRLF + "WHERE " + p.where;
 }
 
 function dracoAxisTuples(relGrid, withSubtotals) {

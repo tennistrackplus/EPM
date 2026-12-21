@@ -1605,12 +1605,12 @@ function buildDracoCalcCtes(relGrid, measuresGrid, atributesGrid, withSubtotals)
             conds.push(dracoCol(relGrid, spec.dim, A) + " IN (" + lits.join(", ") + ")");
 
             sql += "," + CRLF + "DRC_HID_" + i + " AS (" + CRLF
-                + (withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid)) + CRLF
-                + buildFrom(measuresGrid, null, relGrid) + CRLF
+                + dracoEmptyLevelWrap(withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid),
+                    CRLF + buildFrom(measuresGrid, null, relGrid) + CRLF
                 + buildJoins(relGrid) + CRLF
                 + "WHERE" + CRLF + conds.join(CRLF + "AND ") + CRLF
-                + (withSubtotals ? buildConfigSetsWithSubtotals(relGrid) : buildConfigSets(relGrid)) + CRLF
-                + ")";
+                + (withSubtotals ? buildConfigSetsWithSubtotals(relGrid) : buildConfigSets(relGrid)), dracoAxisTuples(relGrid, withSubtotals)) + CRLF
+                + ")";   // [Tablas Draco] ramas vacías
 
             // --- DRC_SRC_i
             const fromPrev = curCols.map(c => "p." + c + " AS " + c).join(", ");
@@ -3804,17 +3804,37 @@ async function buildSQLHybrid(context, editReportGrid, relGrid, measuresGrid, at
     const TRUE_EXPR = "TRUE";
 
     // --- BASE: atributos estáticos (de las condiciones) + dinámicos + medidas
+    // Columnas de las condiciones de las líneas con el MISMO nombre (sin distinguir mayúsculas) que otra columna de BASE
+    // (p. ej. BIC_ZCEPGN.NIVEL_1 en las líneas y la jerarquía de SOCIEDAD_REP, con su nivel_1, en el eje dinámico):
+    // BigQuery da «Column name … is ambiguous». Se les da un nombre propio ATRIBUTO_DIMENSION, que es el que usan las
+    // condiciones de TAGGED. Sin repetidos, el SQL es exactamente el de siempre.
+    const condName = new Map();    // "DIM|ATTR" -> nombre de la columna en BASE
+    {
+        const used = new Set(dynCols.map(a => String(a.attr).toUpperCase()));
+        lines.forEach(l => l.defs.forEach(d => {
+            const key = (d.Dimension + "|" + d.AttributeName).toUpperCase();
+            if (condName.has(key)) return;
+            const isDyn = dynCols.some(a => (a.dim + "|" + a.attr).toUpperCase() === key);
+            let name = String(d.AttributeName);
+            if (!isDyn && used.has(name.toUpperCase())) name = (d.AttributeName + "_" + d.Dimension).replace(/[^A-Za-z0-9_]/g, "_");
+            used.add(name.toUpperCase());
+            condName.set(key, name);
+        }));
+    }
     const selectCols = new Map();
     const addCol = (dim, attr) => {
         const key = (dim + "|" + attr).toUpperCase();
-        if (!selectCols.has(key)) selectCols.set(key, { sel: dracoColSel(relGrid, dim, attr), grp: dracoCol(relGrid, dim, attr) });
+        if (selectCols.has(key)) return;
+        const own = condName.get(key);
+        const sel = own && own !== String(attr) ? dracoCol(relGrid, dim, attr) + " AS " + own : dracoColSel(relGrid, dim, attr);
+        selectCols.set(key, { sel, grp: dracoCol(relGrid, dim, attr) });
     };
     lines.forEach(l => l.defs.forEach(d => addCol(d.Dimension, d.AttributeName)));
     dynCols.forEach(a => addCol(a.dim, a.attr));
     const dynNames = dynCols.map(a => a.attr);
 
     const lineCond = (l) => l.defs.length
-        ? l.defs.map(d => d.AttributeName + "=" + sqlValue(atributesGrid, d.Dimension, d.AttributeName, d.Value)).join(" AND ")
+        ? l.defs.map(d => (condName.get((d.Dimension + "|" + d.AttributeName).toUpperCase()) || d.AttributeName) + "=" + sqlValue(atributesGrid, d.Dimension, d.AttributeName, d.Value)).join(" AND ")
         : TRUE_EXPR;
     const prune = [];
     if (!lines.some(l => l.defs.length === 0)) {
@@ -3898,11 +3918,36 @@ async function buildSQLHybrid(context, editReportGrid, relGrid, measuresGrid, at
             + lineIds + " AS LINE_IDS" + CRLF
             + "    FROM BASE" + CRLF + ")," + CRLF + CRLF;
         excSrc = { lineRef: "LINE_ID", colRef: n => n, mRef: a => a, from: lineFrom };
-        sql += "AGG AS (" + CRLF
-            + "    SELECT LINE_ID" + dynNames.map(n => ", " + n).join("") + gSel(n => n) + measureCols.map(m => ", SUM(" + m.alias + ") AS " + m.alias).join("") + CRLF
-            + lineFrom
-            + "    " + groupBy("LINE_ID", n => n) + CRLF
-            + ")" + CRLF + CRLF;
+        // [Tablas Draco] Ramas que se acaban (p. ej. G99 colgada de «Grupo Telefónica» con los niveles siguientes vacíos):
+        // en los conjuntos más profundos su fila tiene la misma clave que el nodo (nodo + NULL) y lo pisaba al pintar
+        // (el nodo salía con el valor de G99 solo). Se descarta, en cada conjunto, la fila cuyo nivel más profundo viene
+        // vacío en los datos (ya está sumada en su nodo). Igual que dracoEmptyLevelWrap en el modo Dinámico.
+        const elConds = [], elKeys = [];
+        hierFields.forEach(h => {
+            const lv = h.levels.map(l => dynNames[l.col]);
+            const gi = (n) => { let i = elKeys.indexOf(n); if (i === -1) { elKeys.push(n); i = elKeys.length - 1; } return "DRC_HG_" + i; };
+            for (let i = 1; i < lv.length; i++) {
+                elConds.push("(" + gi(lv[i]) + " = 0" + (i + 1 < lv.length ? " AND " + gi(lv[i + 1]) + " = 1" : "") + " AND " + lv[i] + " IS NULL)");
+            }
+        });
+        const aggSel = "    SELECT LINE_ID" + dynNames.map(n => ", " + n).join("") + gSel(n => n) + measureCols.map(m => ", SUM(" + m.alias + ") AS " + m.alias).join("");
+        if (elConds.length) {
+            sql += "AGG AS (" + CRLF
+                + "    SELECT LINE_ID" + dynNames.map(n => ", " + n).join("") + gFlags.map((n, i) => ", DRC_G_" + i).join("") + measureCols.map(m => ", " + m.alias).join("") + CRLF
+                + "    FROM (" + CRLF
+                + aggSel + elKeys.map((n, i) => ", GROUPING(" + n + ") AS DRC_HG_" + i).join("") + CRLF
+                + lineFrom
+                + "    " + groupBy("LINE_ID", n => n) + CRLF
+                + "    ) DRC_HL" + CRLF
+                + "    WHERE NOT (" + elConds.join(" OR ") + ")" + CRLF
+                + ")" + CRLF + CRLF;   // [Tablas Draco] ramas que se acaban
+        } else {
+            sql += "AGG AS (" + CRLF
+                + aggSel + CRLF
+                + lineFrom
+                + "    " + groupBy("LINE_ID", n => n) + CRLF
+                + ")" + CRLF + CRLF;
+        }
     }
 
     // --- Agregación de excepción: AGG_E_n (la medida sumada por línea, columnas dinámicas y referencia; encima, la
@@ -4130,7 +4175,8 @@ async function jsonPaintHybrid(context, json, reportId, plan, editReportGrid) {
                     // (un texto NULL no la acorta), el valor es el texto de ese nivel.
                     const depthFld = fld.hostField || fld;
                     let depth = 0;
-                    while (depth < depthFld.levels.length && !isNull(t.mem.attrs[depthFld.levels[depth].col])) depth++;
+                    // [Tablas Draco] hasta el último nivel con valor (con niveles vacíos por el medio, no se corta en el primero)
+                    depthFld.levels.forEach((l, i) => { if (!isNull(t.mem.attrs[l.col])) depth = i + 1; });
                     if (depth > 0) {
                         const lv = fld.levels[Math.min(depth, fld.levels.length) - 1];
                         const v = t.mem.attrs[lv.col];
@@ -4241,7 +4287,9 @@ async function jsonPaintHybrid(context, json, reportId, plan, editReportGrid) {
     if (nTuples > 0) {
         const targets = [];
         for (let j = 0; j < nTuples; j++) targets.push(firstDyn + j);
-        applyDracoFormulaLines(sheet, reportId, staticLines, plan.staticIsRows, targets);
+        // [Tablas Draco] una línea calculada sin formato propio toma el de la medida (antes salía con todos los decimales)
+        const fmtDef = plan.lines.length ? dracoMeasureNumberFormatByName(reportId, plan.lines[0].measure) : "";
+        applyDracoFormulaLines(sheet, reportId, staticLines, plan.staticIsRows, targets, fmtDef);
     }
     if (props.overwriteStaticFormats) {
         await formatDracoStaticAxis(context, sheet, editReportGrid, plan.staticIsRows ? "rows" : "cols", staticLines);
@@ -4447,7 +4495,7 @@ async function formatDracoStaticAxis(context, sheet, editReportGrid, axis, scann
  *   isRows  : true si el eje Estático es Filas (las celdas van a lo ancho)
  *   targets : posiciones (columnas si isRows, filas si no) donde escribir
  */
-function applyDracoFormulaLines(sheet, reportId, lines, isRows, targets) {
+function applyDracoFormulaLines(sheet, reportId, lines, isRows, targets, defaultFormat) {
     const set = DracoCalcCellsByReport.get(dracoStateKey(reportId)) || new Set();
     const sorted = Array.from(new Set(targets)).sort((a, b) => a - b);
     // tramos contiguos de destino
@@ -4475,7 +4523,7 @@ function applyDracoFormulaLines(sheet, reportId, lines, isRows, targets) {
 
         // Formato de número (si se indicó). Con "barra", relleno con espacios
         // para dejar el número junto al extremo hacia el que crece su barra.
-        let numFmt = fmt || "";
+        let numFmt = fmt || defaultFormat || "";   // [Tablas Draco] defaultFormat: el de la medida (modo Híbrido)
         if (bar && bar.display === "bar") {
             const base = numFmt || "#,##0.00";
             numFmt = base.indexOf(";") !== -1 ? base : "* " + base + "\\ ;\\ -" + base + "* ;* " + base + "\\ ";
@@ -5352,11 +5400,57 @@ function groupingSetTuplesToText(tuples) {
     let texto = "";
     tuples.forEach((cols, idx) => {
         texto += idx === 0 ? "GROUP BY GROUPING SETS ( ( " : ",( ";
-        texto += cols.join(", ");
+        texto += Array.from(new Set(cols)).join(", ");   // [Tablas Draco] el nivel y su texto pueden ser la misma columna
         texto += " )";
     });
     texto += " )";
-    return texto;
+    return texto;   // [Tablas Draco] las ramas vacías se filtran fuera (dracoEmptyLevelWrap)
+}
+
+/*
+ * [Tablas Draco] Con «valor vacío» en una jerarquía, el nivel vacío llega como NULL. Si un nodo tiene a la vez hijos normales
+ * y una rama que se acaba (p. ej. un epígrafe colgado directamente de «Total Ingresos» con los niveles siguientes vacíos), el
+ * subtotal de su nivel y esa rama quedaban con la misma clave (nodo + NULL) y se pisaban: nodos repetidos o totales que
+ * cambiaban. Se descarta, en cada conjunto, la fila cuyo nivel MÁS PROFUNDO viene vacío en los datos: la rama sigue en los
+ * conjuntos más profundos (hasta su hoja), que es donde se pinta.
+ * Se filtra en una consulta exterior (no con HAVING: BigQuery no lo admite cuando el nivel y su texto son la misma columna):
+ * dentro se añaden GROUPING(x) y x como columnas (como DRC_BASE) y fuera se quitan con SELECT * EXCEPT.
+ */
+function dracoEmptyLevelParts(tuples) {
+    const isEmptyCol = c => /^CASE WHEN .* THEN NULL ELSE .* END$/.test(String(c));
+    const aliasOf = c => { const m = /^CASE WHEN \(?([A-Za-z_][\w]*)\./.exec(String(c)); return m ? m[1] : null; };
+    const keys = [], seen = new Set(), pairs = [];
+    const key = c => { let i = keys.indexOf(c); if (i === -1) { keys.push(c); i = keys.length - 1; } return i; };
+    (tuples || []).forEach(t => {
+        const cols = Array.from(new Set(t || []));
+        for (let i = 0; i + 1 < cols.length; i++) {
+            const a = cols[i], b = cols[i + 1];
+            if (!isEmptyCol(a) || !isEmptyCol(b) || !aliasOf(a) || aliasOf(a) !== aliasOf(b)) continue;
+            const k = a + "\u0001" + b;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            pairs.push([key(a), key(b)]);
+        }
+    });
+    if (!pairs.length) return null;
+    const names = [];
+    const sel = keys.map((k, i) => { names.push("DRC_EG_" + i, "DRC_EK_" + i);
+        return "    GROUPING(" + k + ") AS DRC_EG_" + i + "," + CRLF + "    " + k + " AS DRC_EK_" + i; });
+    const conds = pairs.map(([a, b]) => "(DRC_EG_" + a + " = 0 AND DRC_EG_" + b + " = 1 AND DRC_EK_" + a + " IS NULL)");
+    return { sel: "," + CRLF + sel.join("," + CRLF), names, where: "NOT (" + CRLF + "    " + conds.join(CRLF + "    OR ") + CRLF + ")" };
+}
+
+// select = «SELECT ...» (sin FROM); rest = FROM ... GROUP BY. Devuelve la consulta, filtrada si hace falta.
+function dracoEmptyLevelWrap(select, rest, tuples) {
+    const p = dracoEmptyLevelParts(tuples);
+    if (!p) return select + rest;
+    const exceptKw = (typeof Provider !== "undefined" && Provider.isSnowflake && Provider.isSnowflake()) ? "EXCLUDE" : "EXCEPT";   // Snowflake: * EXCLUDE
+    return "SELECT * " + exceptKw + " (" + p.names.join(", ") + ") FROM (" + CRLF + select + p.sel + rest + CRLF + ") DRC_EL" + CRLF + "WHERE " + p.where;
+}
+
+function dracoAxisTuples(relGrid, withSubtotals) {
+    if (ReportState.Rows.length === 0 && ReportState.Columns.length === 0) return [];
+    return withSubtotals ? configSetTuplesWithSubtotals(relGrid) : configSetTuples(relGrid);
 }
 
 /**
@@ -5719,10 +5813,10 @@ function buildDracoExcReportData(relGrid, measuresGrid, atributesGrid, withSubto
     const where = buildWhere(atributesGrid, relGrid);
 
     let sql = "WITH DRC_BASE AS (" + CRLF + CRLF;
-    sql += (withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid))
-        + (keyCols.length ? "," + CRLF + keyCols.join("," + CRLF) : "") + CRLF + CRLF;
-    sql += from + CRLF + CRLF + joins + CRLF + CRLF + where + CRLF + CRLF;
-    sql += (hasDims ? groupingSetTuplesToText(tuples) : "") + CRLF + CRLF + ")";
+    sql += dracoEmptyLevelWrap((withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid))
+        + (keyCols.length ? "," + CRLF + keyCols.join("," + CRLF) : ""), CRLF + CRLF
+        + from + CRLF + CRLF + joins + CRLF + CRLF + where + CRLF + CRLF
+        + (hasDims ? groupingSetTuplesToText(tuples) : ""), tuples) + CRLF + CRLF + ")";   // [Tablas Draco] ramas vacías
 
     const excMs = ReportState.Measures.filter(m => m.Exc);
     excMs.forEach((m, n) => {
@@ -5734,11 +5828,11 @@ function buildDracoExcReportData(relGrid, measuresGrid, atributesGrid, withSubto
             + "SELECT" + CRLF + (keyNames.length ? "    " + keyNames.join("," + CRLF + "    ") + "," + CRLF : "")
             + "    " + m.Exc.agg + "(DRC_V) AS DRC_V" + CRLF
             + "FROM (" + CRLF + CRLF
-            + "SELECT" + CRLF + (keyCols.length ? keyCols.join("," + CRLF) + "," + CRLF : "")
-            + "    " + dracoMeasureExpr(measuresGrid, m) + " AS DRC_V" + CRLF + CRLF
+            + dracoEmptyLevelWrap("SELECT" + CRLF + (keyCols.length ? keyCols.join("," + CRLF) + "," + CRLF : "")
+            + "    " + dracoMeasureExpr(measuresGrid, m) + " AS DRC_V", CRLF + CRLF
             + from + CRLF + CRLF + joins + ref.joins.join("") + CRLF + CRLF + where + CRLF + CRLF
-            + (hasDims ? groupingSetTuplesToText(sets) : "GROUP BY " + refExpr.join(", ")) + CRLF + CRLF
-            + ") DRC_X" + CRLF
+            + (hasDims ? groupingSetTuplesToText(sets) : "GROUP BY " + refExpr.join(", ")), hasDims ? sets : []) + CRLF + CRLF
+            + ") DRC_X" + CRLF   // [Tablas Draco] ramas vacías
             + (keyNames.length ? "GROUP BY " + keyNames.join(", ") + CRLF : "") + CRLF + ")";
     });
 
@@ -6114,12 +6208,12 @@ function buildSQLDynamic(relGrid, measuresGrid, atributesGrid, subtotalsOnTop) {
     DracoAllMembersCtx = dracoBeginAllMembers();
     if (DracoAllMembersCtx) DracoAllMembersCtx.atributesGrid = atributesGrid;
     sql += "WITH REPORT_DATA AS (" + CRLF + CRLF;
-    sql += (withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid)) + CRLF + CRLF;
-    sql += buildFrom(measuresGrid, null, relGrid) + CRLF + CRLF;
-    sql += buildJoins(relGrid) + CRLF + CRLF;
-    sql += buildWhere(atributesGrid, relGrid) + CRLF + CRLF;
-    sql += (withSubtotals ? buildConfigSetsWithSubtotals(relGrid) : buildConfigSets(relGrid)) + CRLF + CRLF;
-    sql += ")";
+    sql += dracoEmptyLevelWrap((withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid)),
+        CRLF + CRLF + buildFrom(measuresGrid, null, relGrid) + CRLF + CRLF
+        + buildJoins(relGrid) + CRLF + CRLF
+        + buildWhere(atributesGrid, relGrid) + CRLF + CRLF
+        + (withSubtotals ? buildConfigSetsWithSubtotals(relGrid) : buildConfigSets(relGrid)), dracoAxisTuples(relGrid, withSubtotals)) + CRLF + CRLF;
+    sql += ")";   // [Tablas Draco] ramas vacías
     }
     // Cálculos entre miembros (si el informe tiene): CTEs encadenadas y el
     // SELECT final lee de la última en vez de REPORT_DATA.
@@ -6610,7 +6704,7 @@ function filterAndCompactDracoAxis(dict, count, collapsedSet, flags, options) {
     items.forEach(item => {
         item.runDepth = runs.map(run => {
             let d = 0;
-            for (const k of run) { if (isNullAt(item.V, k)) break; d++; }
+            run.forEach((k, i) => { if (!isNullAt(item.V, k)) d = i + 1; });   // [Tablas Draco] con niveles vacíos por el medio, hasta el último con valor (si no, una hoja colgada parecía un nodo con hijos: ▾)
             return d;
         });
     });
@@ -11061,6 +11155,14 @@ async function jsonTo3MatricesCore(context, json, reportIdOverride) {
     const colsFilter = sapAxis(colDict, totalDimCols, dracoCollapseState.cols.collapsed, flagsColumnas, planColumnas.fieldsReal)
         || filterAndCompactDracoAxis(colDict, totalDimCols, dracoCollapseState.cols.collapsed, flagsColumnas, { companion: planColumnas.companionReal, subtotalsOnTop: reportProps.subtotalsOnTop, hierarchyNodesOnTop: reportProps.hierarchyNodesOnTop });
 
+    // [Tablas Draco] miembros de cada fila y columna, para repartir en la planificación
+    if (window.DracoEngineApi && isPlanningReport_) {
+        await window.DracoEngineApi.recordPlanAxes(reportId, {
+            rows: { V: Array.from(rowsFilter.dict.values()), count: totalDimFilas, plan: planFilas, ind: rowsFilter.indicators, off: rowsOffRow, mc: measuresOnRowsAxis ? measureCount : 1 },
+            cols: { V: Array.from(colsFilter.dict.values()), count: totalDimCols, plan: planColumnas, ind: colsFilter.indicators, off: colsOffCol, mc: measuresOnColsAxis ? measureCount : 1 }
+        });
+    }
+
     console.log("jsonTo3Matrices diagnóstico:", {
         totalCampos, filas,
         RowCount: ReportState.RowCount, ColumnCount: ReportState.ColumnCount, MeasureCount: ReportState.MeasureCount,
@@ -13430,7 +13532,7 @@ function dracoPlanningCrossItemsForCellDynamic(ctx, cellAddr, atributesGrid) {
                 const text = String(rr.text[localRow][c]).replace(DRACO_GLYPH_PREFIX, "");
                 const physCol = rr.columnIndex + c + 1; // physical row = row (ver comentario en el módulo)
                 const cacheKey = row + "_" + physCol;
-                items.push({ dim: field.dim, attr: field.attr, value: resolveValue(cacheKey, field.dim, currentValue, text) });
+                items.push(dracoWithIdPartner(cache, cacheKey, { dim: field.dim, attr: field.attr, value: resolveValue(cacheKey, field.dim, currentValue, text) }));   // [Tablas Draco]
             }
         }
     }
@@ -13451,12 +13553,29 @@ function dracoPlanningCrossItemsForCellDynamic(ctx, cellAddr, atributesGrid) {
                 const text = String(cr.text[r][localCol]).replace(DRACO_GLYPH_PREFIX, "");
                 const physRow = cr.rowIndex + r + 1; // physical col = col (ver comentario en el módulo)
                 const cacheKey = physRow + "_" + col;
-                items.push({ dim: field.dim, attr: field.attr, value: resolveValue(cacheKey, field.dim, currentValue, text) });
+                items.push(dracoWithIdPartner(cache, cacheKey, { dim: field.dim, attr: field.attr, value: resolveValue(cacheKey, field.dim, currentValue, text) }));   // [Tablas Draco]
             }
         }
     }
 
     return items;
+}
+
+// [Tablas Draco] Celda de texto (columna de texto de «Texto» / «ID y texto»): se añade el código que la acompaña en la
+// misma fila de la consulta (idAttr/idValue, guardado al pintar en DracoAxisCrossValues), para poder grabar aunque
+// solo se vea el texto. Quien no lo use, lo ignora.
+function dracoWithIdPartner(cache, cacheKey, item) {
+    const c = cache ? cache.get(cacheKey) : null;
+    if (!c) return item;
+    const up = (s) => String(s || "").trim().toUpperCase();
+    if (c.idAttr && c.idValue !== undefined && c.idValue !== null && c.idValue !== "") {          // «ID y texto»
+        item.idAttr = c.idAttr;
+        item.idValue = c.idValue;
+    } else if (c.attr && up(c.dim) === up(item.dim) && up(c.attr) !== up(item.attr)) {           // «Texto»: la celda guarda el ID al que sustituye
+        item.idAttr = c.attr;
+        item.idValue = c.value;
+    }
+    return item;
 }
 
 function dracoPlanningCrossTextForCellDynamic(ctx, cellAddr) {
