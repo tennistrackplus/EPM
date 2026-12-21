@@ -696,13 +696,16 @@ const Functions = {
         if (tipo === "FORMULA") {
             html = `
             <div class="flow-screen-header"><strong>Fórmula</strong>
-                <span class="flow-screen-hint">Una o varias líneas <code>[MEDIDA, DIMENSIÓN=valor, …] = SELECT …</code>. El SELECT devuelve el resto de dimensiones del cubo con sus nombres y la columna <code>VALOR</code>; la que no salga ni a la izquierda ni en el SELECT se graba vacía (NULL). <code>@NOMBRE</code> es una variable de la pantalla; <code>{CUBO}</code>, este cubo ya sumado. Se graba la diferencia con lo que ya hay, de modo que queda igual a VALOR; lo que el SELECT no devuelve no se toca. Todo o nada (transacción).</span>
+                <span class="flow-screen-hint">Una o varias líneas <code>[MEDIDA, DIMENSIÓN=valor, …] = SELECT …</code>. El SELECT devuelve el resto de dimensiones del cubo con sus nombres y la columna <code>VALOR</code>; la que no salga ni a la izquierda ni en el SELECT se graba vacía (NULL). <code>@NOMBRE</code> es una variable de la pantalla; <code>{CUBO}</code>, este cubo ya sumado. Sin «Solo insertar», se graba la diferencia con lo que ya hay, de modo que queda igual a VALOR (ejecutarla otra vez no cambia nada); con él, VALOR se suma a lo que haya. Lo que el SELECT no devuelve no se toca. Todo o nada (transacción).</span>
             </div>
+            <label style="display:flex;gap:8px;align-items:center;margin:6px 0 8px;font-weight:600"><input type="checkbox" id="funcFormulaAdd"${this.config.formulaAdd ? " checked" : ""}> Solo insertar (suma VALOR a lo que ya haya: si se ejecuta 3 veces, se suma 3 veces)</label>
             <textarea id="funcFormulaText" class="func-formula" spellcheck="false" rows="16" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:13px;padding:10px;border:1px solid #cbd2dc;border-radius:8px">${UI.escapeHtml(this.config.formula || "")}</textarea>
             <div class="form-hint">Dimensiones: ${cube.dims.map(d => UI.escapeHtml(d.colId)).join(", ") || "—"} · Medidas: ${cube.measures.map(m => UI.escapeHtml(m.name)).join(", ") || "—"}</div>`;
             part.innerHTML = html;
             const ta = document.getElementById("funcFormulaText");
             ta.addEventListener("input", () => { this.config.formula = ta.value; });
+            const ad = document.getElementById("funcFormulaAdd");
+            ad.addEventListener("change", () => { this.config.formulaAdd = ad.checked; });
             return;
         }
         if (tipo === "DISTRIBUTION") {
@@ -1386,7 +1389,7 @@ const Functions = {
         } catch (e) { console.warn("Fórmula: no se pudieron leer los tipos de columna del cubo:", e); }
         const r = await FunctionFormula.compile(
             { table: Provider.qualify(project.DATASET, cube.table), dims: cube.dims || [], measures: cube.measures || [], colTypes },
-            config.formula || "", values || {}, types);
+            config.formula || "", values || {}, types, { additive: !!config.formulaAdd });
         if (!r.sql && typeof UI !== "undefined" && UI.toast && document.getElementById("funcRunExecute")) UI.toast("Ningún SELECT de la fórmula devuelve filas: no hay nada que grabar.", "info");
         return r.sql;
     },

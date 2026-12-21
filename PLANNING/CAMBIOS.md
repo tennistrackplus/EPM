@@ -17,6 +17,7 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
   - El SELECT devuelve el resto de dimensiones del cubo con sus nombres y `VALOR` (o el nombre de la medida). Una dimensión que no está ni a la izquierda ni en el SELECT se graba NULL.
   - `@NOMBRE`: variable de la pantalla (las de tipo número van sin comillas; con varios valores, `('a', 'b')` para `IN @NOMBRE`). `{CUBO}`: el cubo ya sumado.
   - Se graba la diferencia con lo que ya hay (el cubo suma filas): queda igual a VALOR. Lo que el SELECT no devuelve no se toca. Todas las líneas en una transacción de BigQuery: todo o nada.
+  - Opción **«Solo insertar»**: graba VALOR tal cual, sumándolo a lo que haya (ejecutarla 3 veces suma 3 veces).
   - `js/function-formula.js` (nuevo); `js/functions.js` (tipo, editor, ejecución).
 - **Acción «Ejecutar función de Planning»** en botones, tarjetas y etiquetas del informe: función del proyecto y, para cada variable, un filtro de la barra (lo elegido) o un valor fijo. Se ejecuta con la sesión de quien pulsa (sus permisos de BigQuery), queda en el Monitor de la función y, al terminar, se vuelven a leer las tablas, gráficos y KPIs. `js/informes-funciones.js` (nuevo, operaciones `fn.*`).
 
