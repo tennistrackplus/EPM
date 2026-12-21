@@ -5,15 +5,18 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
 ## Pendientes
 - **Cabeceras de columna corridas con «ID y texto» en filas:** con la jerarquía en «ID y texto» hay dos columnas de etiquetas, pero al crear la tabla desde la definición del .draco (`createFromSpec`) las cabeceras de columna se colocan como si hubiera una sola: quedan una columna a la izquierda y, al guardar, el dato puede grabarse en la columna equivocada (en la simulación, el de B2C fue a «TOTAL»). Comprobar si pasa también en la tabla real.
-- **Llevar al add-in** los cambios del motor y del pintado: textos por nivel en jerarquías, guardar con «ID y texto» y con «Texto», sangría vista, ramas vacías e icono ▾ en hojas colgadas.
 - **GROUPING SETS repetidos:** en el informe de Ajustes, 206 conjuntos de los que solo 30 son distintos (ya estaba antes del v22); quitarlos ahorraría trabajo a BigQuery sin cambiar el resultado (hay SELECT DISTINCT).
 - Modelo de KPIs «Ajustes» del .draco sin TEXTO en BIC_ZCEPGN.
 - **Informes con los dos ejes estáticos:** si filas y columnas filtran por atributos con el mismo nombre de dimensiones distintas, la consulta (BASE/TAGGED con ROW_IDS y COLUMN_IDS) podría dar el mismo «ambiguous» que tenían los híbridos. No probado; corregirlo igual si aparece.
 - **Tarjetas con etiqueta según el valor:** la etiqueta pequeña de una tarjeta es texto fijo (no admite $$KPI$$ ni cambia de color). Para la conciliación haría falta que dijera «Diferencias»/«Sin diferencias» según el KPI de diferencia y que se pusiera en rojo si no es 0. Los contadores de arriba del panel (Escenarios OK, Con diferencias, Sociedades afectadas) siguen siendo fijos por lo mismo.
 - **Minigráfico de KPIs: columna del periodo.** Un KPI que entra en un KPI calculado con minigráfico debería usar la columna de periodo del calculado si él no tiene una propia. Hoy, sin indicarla, es `PERIODO`, que en `bqv_reporting` no existe (allí es `FISCPER`): «Name PERIODO not found inside f». Mientras tanto, poner `FISCPER` en «Columna del periodo en el cubo».
 - **Contraer y expandir en tablas con un eje fijo (modo híbrido):** las filas de la jerarquía se pintan como lista con sangría, sin ▾/▸ para plegar nodos.
-- **Llevar al add-in** el arreglo del modo híbrido (ramas que se acaban, profundidad y formato de las líneas calculadas).
 - **Minigráfico de KPIs: una sola consulta.** Las tendencias se piden con una consulta por KPI, una detrás de otra; juntarlas como los valores (una consulta, una columna por KPI, agrupada por periodo).
+
+## Add-in alineado con el motor de Tablas Draco
+- `ADDIN/src/js/commands.js` y `reportStore.js` llevan ya los cambios hechos en `PLANNING/tablas-draco`: ramas vacías y ramas que se acaban (modo dinámico e híbrido), icono ▾ y profundidad hasta el último nivel con valor, textos por nivel en jerarquías, columnas con el mismo nombre en híbridos, formato de líneas calculadas y el código que acompaña a un texto (`dracoWithIdPartner`). `tools/sync-addin.py` genera ahora exactamente los mismos `commands.js` y `reportStore.js` que hay en Planning.
+- Snowflake: la consulta de ramas vacías usa `SELECT * EXCLUDE (…)` (en BigQuery y Databricks, `EXCEPT`).
+- Sube la versión de caché de `commands.js` y `reportStore.js` en `taskpane.html` y `commands.html`.
 
 ## Tablas con un eje fijo (híbrido) y jerarquías con ramas que se acaban
 - Una sociedad colgada de un nodo con los niveles siguientes vacíos (G99 bajo «Grupo Telefónica») pisaba el total del nodo: «Grupo Telefónica» salía solo con el valor de G99. Ahora el nodo es la suma de todo lo de debajo (se descarta la fila repetida, como ya se hacía en el modo dinámico).
