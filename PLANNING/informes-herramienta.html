@@ -1571,9 +1571,12 @@ function dtGridHtml(g,theme,opt){
      Aqu\u00ED cada fila va un escal\u00F3n por debajo del padre que se ve (solo el pintado: el motor sigue usando su nivel). */
   var VIND={};
   if(hasInd){ for(j=0;j<g.cols;j++){
-    var seq=[]; for(i=0;i<g.rows;i++){ var oi=g.cells[i+'_'+j]; if(oi&&oi.ind!=null&&String(oi.t!=null?oi.t:(oi.v==null?'':oi.v)).trim()!=='') seq.push(i); }
+    /* la ra\u00EDz no trae sangr\u00EDa (ind vac\u00EDo): cuenta como 0 si lleva el icono o est\u00E1 entre filas con sangr\u00EDa (misma regla que DracoTables.visualIndent) */
+    var f0=-1, f1=-1; for(i=0;i<g.rows;i++){ var oq=g.cells[i+'_'+j]; if(oq&&oq.ind>0){ if(f0<0) f0=i; f1=i; } }
+    if(f0<0) continue;
+    var seq=[]; for(i=0;i<g.rows;i++){ var oi=g.cells[i+'_'+j]; if(!oi) continue; var ti=String(oi.t!=null?oi.t:(oi.v==null?'':oi.v)); if(ti.trim()==='') continue; if(oi.ind!=null||/^[\u25B8\u25BE] /.test(ti)||(i>f0&&i<f1)) seq.push(i); }
     if(seq.length<2) continue;
-    if(g.cells[seq[0]+'_'+j].ind>g.cells[seq[seq.length-1]+'_'+j].ind) seq.reverse();   /* nodos debajo de su detalle */
+    if((g.cells[seq[0]+'_'+j].ind||0)>(g.cells[seq[seq.length-1]+'_'+j].ind||0)) seq.reverse();   /* nodos debajo de su detalle */
     var stk=[]; seq.forEach(function(r){ var d=g.cells[r+'_'+j].ind||0; while(stk.length&&stk[stk.length-1]>=d) stk.pop(); VIND[r+'_'+j]=stk.length; stk.push(d); });
   } }
   if(theme||opt.hAl||opt.dAl){

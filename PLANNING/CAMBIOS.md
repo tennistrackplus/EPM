@@ -3,6 +3,14 @@
 Descomprime este zip **encima de la raíz del repositorio** (las rutas ya empiezan por `PLANNING/`).
 No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
+## Planificar con la jerarquía en modo «Texto»
+- Antes, si de una dimensión solo se veía el texto, guardar daba «la tabla solo enseña el texto de …». Ahora se graba con el código que acompaña a ese texto en la misma fila de la consulta (la consulta lo trae aunque no se vea), igual que en «ID y texto». El aviso solo sale si no hay código (no debería pasar).
+- Motor: cada dato que se graba lleva también ese código (`dracoWithIdPartner`); al guardar (`planWithoutTexts`) se usa en lugar del texto.
+
+## Jerarquías: icono de expandir y sangría con epígrafes colgados
+- Un epígrafe colgado directamente de un nodo con los niveles de en medio vacíos (p. ej. R1000000 bajo «Total Ingresos») ya no sale con el icono ▾ como si tuviera hijos: el motor mide la profundidad hasta el último nivel con valor, no hasta el primer vacío. Por la misma razón, un nodo cuyo único hijo es un epígrafe (p. ej. «Híbrido / Control») ahora sí lleva ▾ y se puede plegar.
+- Sangría vista: la raíz de la jerarquía (sin sangría propia) se quedaba fuera del cálculo y todo lo de debajo subía un escalón. Corregido en la página y añadido también al diseñador (`DracoTables.visualIndent`).
+
 ## Jerarquías con ramas que se acaban
 - Un nodo puede tener a la vez hijos normales y epígrafes colgados directamente con los niveles siguientes vacíos (p. ej. R1000000 bajo «Total Ingresos»). Antes se repetían nodos o los totales cambiaban; ahora cada subtotal descarta la fila cuyo nivel más profundo viene vacío. Se filtra en una consulta exterior con GROUPING como columnas (BigQuery no admitía el HAVING cuando el nivel y su texto son la misma columna).
 
