@@ -8609,8 +8609,9 @@ window.addEventListener('message',function(ev){
 });
 /* la serie mensual de un KPI hace falta si la pide o si la usa un KPI calculado (su tendencia sale de las de sus KPIs) */
 function kpiUsedInCalc(k){
+  /* solo cuenta un KPI calculado CON minigr\u00E1fico: sin \u00E9l, sus piezas no necesitan tendencia (cada una era otra consulta) */
   var n=String(k.name||'').toUpperCase();
-  return ((currentSpec&&currentSpec.dracoKpis)||[]).some(function(c){ return c.calc&&String(c.calc).toUpperCase().split(/[^A-Z0-9_]+/).indexOf(n)>=0; });
+  return ((currentSpec&&currentSpec.dracoKpis)||[]).some(function(c){ return c.calc&&c.trend&&String(c.calc).toUpperCase().split(/[^A-Z0-9_]+/).indexOf(n)>=0; });
 }
 function relayPage(d){
   /* KPIs: sus piezas SQL las pone la herramienta desde su copia del informe (nunca las de la p\u00E1gina) */
