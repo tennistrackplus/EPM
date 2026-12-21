@@ -5430,6 +5430,7 @@ function renderFromText(text){
   catch(err){ baseReport={errors:['JSON no válido: '+err.message],warnings:[]}; showReport(); return false; }
   var res=validate(spec);
   if(res.errors.length){ baseReport=res; showReport(); return false; }
+  if(spec.semanticModels!==undefined){ if(HOSTED&&Array.isArray(spec.semanticModels)&&spec.semanticModels.length){ smImportSpec(spec); return null; } delete spec.semanticModels; text=JSON.stringify(spec,null,2); }   /* null: se est\u00E1n dando de alta */
   if(spec.dracoTables!==undefined){ if(HOSTED&&Array.isArray(spec.dracoTables)&&spec.dracoTables.length){ syncDracoTables(spec); return null; } delete spec.dracoTables; text=JSON.stringify(spec,null,2); }   /* null: se est\u00E1n comprobando */
   if((Array.isArray(spec.dracoNew)&&spec.dracoNew.length)||(Array.isArray(spec.dracoKpisNew)&&spec.dracoKpisNew.length)){ createDracoNew(spec); return null; }   /* null: se est\u00E1 creando */
   currentSpec=spec; runtimeNotes=null; slidesInfo=null; edSel=null; showEmpty(false); renderBrandReport(); closeModal('mdPaste'); closeAiPanel();
@@ -5453,6 +5454,33 @@ function dnBusy(title,msg,done,total){
 function dnBusyOff(){ var o=$('dnBusy'); if(o) o.hidden=true; }
 /* El fichero trae la definici\u00F3n de las Tablas Draco del informe (dracoTables, de \u00ABExportar .draco\u00BB): las que han cambiado se
    reemplazan ya, sin esperar a Guardar. Antes se comprueba TODO (tambi\u00E9n las tablas nuevas): si algo est\u00E1 mal no se toca nada. */
+/* El fichero trae los modelos sem\u00E1nticos del informe (semanticModels: [{ name, model, origin? }], los de la barra
+   \u00ABModelos sem\u00E1nticos\u00BB): antes que nada se dan de alta en el informe (o se actualizan si han cambiado), para que sus
+   Tablas, Gr\u00E1ficos y KPIs puedan usarlos; despu\u00E9s sigue la importaci\u00F3n normal sin ellos. */
+function smImportSpec(spec){
+  var L=spec.semanticModels.filter(function(m){ return m&&m.name&&m.model&&typeof m.model==='object'; }), owner=hostOwner(), scope=hostScope(), title='Importando el informe';
+  var bad=spec.semanticModels.length-L.length;
+  dnBusy(title,'Dando de alta los modelos sem\u00E1nticos\u2026',0,L.length);
+  var n=0, nNew=0, nUpd=0;
+  dtCallLong('sm.list',{scope:scope}).then(function(have){
+    var byName={}; (have||[]).forEach(function(x){ byName[String(x.name).toUpperCase()]=x; });
+    var step=function(i){ if(i>=L.length) return Promise.resolve(); var m=L[i], ex=byName[String(m.name).toUpperCase()];
+      dnBusy(title,'Modelos sem\u00E1nticos '+(i+1)+'/'+L.length+'\u2026 '+m.name,n,L.length);
+      var p=ex?dtCallLong('sm.get',{id:ex.id}).then(function(cur){ if(JSON.stringify(cur&&cur.model)===JSON.stringify(m.model)) return null; nUpd++;
+          return dtCallLong('sm.save',{id:ex.id,owner:owner,name:ex.name,model:m.model,origin:m.origin||(cur&&cur.origin)||null}); })
+        :dtCallLong('sm.save',{owner:owner,name:m.name,model:m.model,origin:m.origin||null}).then(function(r){ nNew++; return r; });
+      return p.then(function(){ n++; return step(i+1); }); };
+    return step(0);
+  }).then(function(){
+    dnBusyOff(); if(typeof smInvalidate==='function') smInvalidate(); if(typeof DTV!=='undefined') DTV.list=null;
+    var ns=JSON.parse(JSON.stringify(spec)); delete ns.semanticModels; var txt=JSON.stringify(ns,null,2);
+    $('specIn').value=txt;
+    if(nNew||nUpd) setStatus((nNew?nNew+' modelo(s) sem\u00E1ntico(s) dado(s) de alta':'')+(nNew&&nUpd?' y ':'')+(nUpd?nUpd+' actualizado(s)':'')+(bad?' ('+bad+' sin nombre o sin modelo, no se ha tocado)':'')+'.',8000);
+    var ok=renderFromText(txt); if(ok===false) openModal('mdPaste');
+  }).catch(function(err){
+    dnBusyOff(); baseReport={errors:['No se han podido dar de alta los modelos sem\u00E1nticos del fichero: '+((err&&err.message)||err)],warnings:[]}; showReport(); openModal('mdPaste');
+  });
+}
 function syncDracoTables(spec){
   var l=spec.dracoTables, nw=Array.isArray(spec.dracoNew)?spec.dracoNew:[], owner=hostOwner(), scope=hostScope(), title='Importando el informe';
   dnBusy(title,'Comprobando las tablas\u2026',0,0);
@@ -5480,11 +5508,11 @@ function createDracoNew(spec){
   dnBusy(title,'Comprobando las tablas y los KPIs\u2026',0,total);
   var step=function(i,list,fn){ return i>=list.length?Promise.resolve():fn(list[i],i).then(function(){ return step(i+1,list,fn); }); };
   /* 1) se valida TODO (si algo est\u00E1 mal no se crea nada); 2) se crea de uno en uno, contando el avance */
-  (defs.length?tuCall('dt.createFromSpec',{defs:defs,owner:owner,validateOnly:true}):Promise.resolve())
+  (defs.length?tuCall('dt.createFromSpec',dtScoped({defs:defs,owner:owner,validateOnly:true})):Promise.resolve())
   .then(function(){ return kdefs.length?tuCall('dt.kpisFromSpec',{kpis:kdefs,validateOnly:true}):null; })
   .then(function(){ return step(0,defs,function(d,i){
       dnBusy(title,'Creando tablas '+(i+1)+'/'+defs.length+'\u2026 '+(d.name||d.key),done,total);
-      return tuCall('dt.createFromSpec',{defs:[d],owner:owner}).then(function(m){ Object.keys(m||{}).forEach(function(k){ tmap[k]=m[k]; }); done++; }); }); })
+      return tuCall('dt.createFromSpec',dtScoped({defs:[d],owner:owner})).then(function(m){ Object.keys(m||{}).forEach(function(k){ tmap[k]=m[k]; }); done++; }); }); })
   .then(function(){ return step(0,kdefs,function(k,i){
       dnBusy(title,'Calculando KPIs '+(i+1)+'/'+kdefs.length+'\u2026 '+(k.label||k.name),done,total);
       return tuCall('dt.kpisFromSpec',{kpis:[k]}).then(function(m){ Object.keys(m||{}).forEach(function(x){ kmap[x]=m[x]; }); done++; }); }); })
@@ -6744,7 +6772,13 @@ $('btnDracoOut').addEventListener('click',function(){
   if(!HOSTED) return go();
   /* con la definici\u00F3n de sus Tablas Draco (dracoTables), para poder modificarlas y volver a importarlas */
   setStatus('Preparando el fichero\u2026');
-  dtCallLong('dt.exportSpecs',{spec:out}).then(function(l){ if(l&&l.length) out.dracoTables=l; go(); },function(e){ hostHandleErr(e,function(){ $('btnDracoOut').click(); }); });
+  dtCallLong('dt.exportSpecs',{spec:out}).then(function(l){ if(l&&l.length) out.dracoTables=l;
+    /* y sus modelos sem\u00E1nticos (barra \u00ABModelos sem\u00E1nticos\u00BB), para que el fichero lleve todo lo que usa */
+    return dtCallLong('sm.list',{scope:hostScope()}).then(function(ms){
+      return Promise.all((ms||[]).map(function(m){ return dtCallLong('sm.get',{id:m.id}); })).then(function(full){
+        var sm=(full||[]).filter(function(x){ return x&&x.name&&x.model; }).map(function(x){ var o={name:x.name,model:x.model}; if(x.origin) o.origin=x.origin; return o; });
+        if(sm.length) out.semanticModels=sm; }); });
+  }).then(go,function(e){ hostHandleErr(e,function(){ $('btnDracoOut').click(); }); });
 });
 function openDracoText(t,name){
   t=String(t||'').replace(/^\uFEFF/,'');

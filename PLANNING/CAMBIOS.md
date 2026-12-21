@@ -11,6 +11,12 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - **Informes con los dos ejes estáticos:** si filas y columnas filtran por atributos con el mismo nombre de dimensiones distintas, la consulta (BASE/TAGGED con ROW_IDS y COLUMN_IDS) podría dar el mismo «ambiguous» que tenían los híbridos. No probado; corregirlo igual si aparece.
 - **Tarjetas con etiqueta según el valor:** la etiqueta pequeña de una tarjeta es texto fijo (no admite $$KPI$$ ni cambia de color). Para la conciliación haría falta que dijera «Diferencias»/«Sin diferencias» según el KPI de diferencia y que se pusiera en rojo si no es 0. Los contadores de arriba del panel (Escenarios OK, Con diferencias, Sociedades afectadas) siguen siendo fijos por lo mismo.
 
+## Modelos semánticos del informe en el .draco
+- El `.draco` puede llevar los modelos semánticos del informe (los de la barra «Modelos semánticos»): `"semanticModels": [{ "name", "model", "origin"? }]`.
+- **Al importar**, antes que nada, se dan de alta en el informe; si ya existe uno con ese nombre y ha cambiado, se actualiza; si es igual, no se toca. Así las tablas de `dracoNew` y los filtros pueden usarlos como cubo.
+- **Al exportar** se incluyen los del informe abierto.
+- **Corrección:** las tablas de `dracoNew` se crean con el informe abierto como ámbito; antes, en un informe nuevo, no veían sus modelos semánticos («el cubo … no existe en este proyecto»).
+
 ## Tarjetas con varias acciones y acción «Filtrar Tablas y KPIs Draco»
 - **Tarjetas:** cada tarjeta tiene **Acciones al pulsar la tarjeta**, con la misma ventana que los botones (se ejecutan en orden). Si tiene acciones, al pulsarla se ejecutan ellas y no el enlace. En el JSON: `"actions": [...]` en el elemento de `cards`.
 - **Acción nueva «Filtrar Tablas y KPIs Draco»** (botones, tarjetas y etiquetas): cubo, campo, valor y a qué Tablas, Gráficos y KPIs Draco se aplica. Sustituye lo que esos objetos filtren por ese campo (también el filtro de la barra) y se mantiene hasta que otra acción lo cambie; «Todos» lo quita. No se ve en la barra. En el JSON: `{ "t": "filter", "cube", "dim", "attr", "value", "objs": [{ "k": "tc"|"kpi", "id" }] }`.
