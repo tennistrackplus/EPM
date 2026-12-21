@@ -481,6 +481,32 @@ const DracoTables = {
         return `<span class="dx-ic dx-ic-${ic.k === "signs" ? "s" : "t"}${Math.max(0, Math.min(2, ic.i | 0))}" role="img" aria-label="${name}" title="${name}"></span>`;
     },
 
+    /* Sangría vista de las jerarquías: el motor da a cada fila la sangría de su nivel (una hoja siempre la del último) y,
+       con niveles vacíos por el medio, quedaban huecos. Aquí cada fila va un escalón por debajo del padre que se ve.
+       Devuelve { "fila_col": escalones } solo para las celdas de columnas con jerarquía. La raíz no trae sangría (ind
+       vacío): cuenta como 0 si lleva el icono ▾/▸ o está entre filas con sangría. Misma regla en informes-herramienta.html. */
+    visualIndent(cells, rows, cols) {
+        const out = {};
+        const txt = (o) => String(o.t != null ? o.t : (o.v == null ? "" : o.v));
+        for (let j = 0; j < cols; j++) {
+            let first = -1, last = -1;
+            for (let i = 0; i < rows; i++) { const o = cells[i + "_" + j]; if (o && o.ind > 0) { if (first < 0) first = i; last = i; } }
+            if (first < 0) continue;
+            const seq = [];
+            for (let i = 0; i < rows; i++) {
+                const o = cells[i + "_" + j];
+                if (!o || txt(o).trim() === "") continue;
+                if (o.ind != null || /^[▸▾]\s/.test(txt(o)) || (i > first && i < last)) seq.push(i);
+            }
+            if (seq.length < 2) continue;
+            const ind = (r) => cells[r + "_" + j].ind || 0;
+            if (ind(seq[0]) > ind(seq[seq.length - 1])) seq.reverse();      // nodos debajo de su detalle
+            const stk = [];
+            seq.forEach(r => { const d = ind(r); while (stk.length && stk[stk.length - 1] >= d) stk.pop(); out[r + "_" + j] = stk.length; stk.push(d); });
+        }
+        return out;
+    },
+
     barCss(db) {
         if (!db) return "";
         const pc = (x) => (Math.round(x * 1000) / 10) + "%";
@@ -1313,6 +1339,13 @@ const DracoTables = {
             const items = ctx.getCrossItemsForWriteback;
             ctx.getCrossItemsForWriteback = function () {
                 const all = items.apply(this, arguments), out = all.filter(it => !isText(it));
+                // Solo se ve el texto («Texto»): se graba con el código que lo acompaña en la misma fila de la consulta
+                // (idAttr/idValue, ver dracoWithIdPartner en el motor), uno por dimensión y atributo.
+                all.forEach(it => {
+                    if (!isText(it) || !it.idAttr || it.idValue === undefined || it.idValue === null || it.idValue === "") return;
+                    if (out.some(x => up(x.dim) === up(it.dim) && up(x.attr) === up(it.idAttr))) return;
+                    out.push({ dim: it.dim, attr: it.idAttr, value: it.idValue });
+                });
                 const lost = all.find(it => isText(it) && !out.some(x => up(x.dim) === up(it.dim)));
                 if (lost) throw new Error(`la tabla solo enseña el texto de ${lost.dim}; para planificar tiene que verse también su código (opción «ID y texto»)`);
                 return out;

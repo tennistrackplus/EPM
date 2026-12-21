@@ -280,6 +280,7 @@ const DracoTableDesigner = {
         const rows = Math.min(this.MAX_ROWS, Math.max(30, maxR + 6)), cols = Math.min(this.MAX_COLS, Math.max(14, maxC + 4));
         const E = UI.escapeHtml;
         const covered = new Set(), anchors = new Map();
+        const vind = DracoTables.visualIndent ? DracoTables.visualIndent(cells, rows, cols) : {};   // sangría por el padre que se ve
         (c.host.state.merges || []).forEach(m => {
             anchors.set(m.r + "_" + m.c, m);
             for (let r = m.r; r < m.r + (m.rowSpan || 1); r++) for (let cc = m.c; cc < m.c + (m.colSpan || 1); cc++) if (r !== m.r || cc !== m.c) covered.add(r + "_" + cc);
@@ -304,7 +305,8 @@ const DracoTableDesigner = {
                 if (o.u) st.push("text-decoration:underline");
                 const al = o.al || (num ? "right" : "left");
                 st.push("text-align:" + al);
-                if (o.ind) st.push("padding-left:" + (6 + o.ind * 14) + "px");
+                const vi = vind[k] != null ? vind[k] : o.ind;
+                if (vi) st.push("padding-left:" + (6 + vi * 14) + "px");
                 ["bt:top", "br:right", "bb:bottom", "bl:left"].forEach(p => { const [key, side] = p.split(":"); const b = o[key]; if (b && b.style !== "none") st.push("border-" + side + ":1px solid " + E(b.color || "#94A3B8")); });
                 if (o.db) {                                  // barra de datos (EPM_FORMULA con "barra")
                     st.push(DracoTables.barCss(o.db));
