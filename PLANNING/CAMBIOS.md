@@ -11,6 +11,15 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - **Informes con los dos ejes estáticos:** si filas y columnas filtran por atributos con el mismo nombre de dimensiones distintas, la consulta (BASE/TAGGED con ROW_IDS y COLUMN_IDS) podría dar el mismo «ambiguous» que tenían los híbridos. No probado; corregirlo igual si aparece.
 - **Tarjetas con etiqueta según el valor:** la etiqueta pequeña de una tarjeta es texto fijo (no admite $$KPI$$ ni cambia de color). Para la conciliación haría falta que dijera «Diferencias»/«Sin diferencias» según el KPI de diferencia y que se pusiera en rojo si no es 0. Los contadores de arriba del panel (Escenarios OK, Con diferencias, Sociedades afectadas) siguen siendo fijos por lo mismo.
 
+## Funciones: tipo «Fórmula» (SQL) y acción «Ejecutar función» en los informes
+- **Fórmula** (Draco ▸ Funciones ▸ Nueva ▸ Fórmula): una o varias líneas `[MEDIDA, DIMENSIÓN=valor, …] = SELECT …`.
+  - Izquierda: medida destino y valores fijos (`ESCENARIO=REAL`, `'texto'` o `@VARIABLE` de la pantalla).
+  - El SELECT devuelve el resto de dimensiones del cubo con sus nombres y `VALOR` (o el nombre de la medida). Una dimensión que no está ni a la izquierda ni en el SELECT se graba NULL.
+  - `@NOMBRE`: variable de la pantalla (las de tipo número van sin comillas; con varios valores, `('a', 'b')` para `IN @NOMBRE`). `{CUBO}`: el cubo ya sumado.
+  - Se graba la diferencia con lo que ya hay (el cubo suma filas): queda igual a VALOR. Lo que el SELECT no devuelve no se toca. Todas las líneas en una transacción de BigQuery: todo o nada.
+  - `js/function-formula.js` (nuevo); `js/functions.js` (tipo, editor, ejecución).
+- **Acción «Ejecutar función de Planning»** en botones, tarjetas y etiquetas del informe: función del proyecto y, para cada variable, un filtro de la barra (lo elegido) o un valor fijo. Se ejecuta con la sesión de quien pulsa (sus permisos de BigQuery), queda en el Monitor de la función y, al terminar, se vuelven a leer las tablas, gráficos y KPIs. `js/informes-funciones.js` (nuevo, operaciones `fn.*`).
+
 ## Modelos semánticos del informe en el .draco
 - El `.draco` puede llevar los modelos semánticos del informe (los de la barra «Modelos semánticos»): `"semanticModels": [{ "name", "model", "origin"? }]`.
 - **Al importar**, antes que nada, se dan de alta en el informe; si ya existe uno con ese nombre y ha cambiado, se actualiza; si es igual, no se toca. Así las tablas de `dracoNew` y los filtros pueden usarlos como cubo.

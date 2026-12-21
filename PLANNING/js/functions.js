@@ -37,7 +37,8 @@ const Functions = {
         DELETE: { label: "Delete", icon: "🗑", desc: "Borrar datos planificados" },
         MOVE: { label: "Move", icon: "⇄", desc: "Traspasar/reclasificar valores entre miembros" },
         REVALUE: { label: "Revalue", icon: "%", desc: "Incrementar/reducir valores por porcentaje o factor" },
-        DISTRIBUTION: { label: "Distribution", icon: "⋔", desc: "Distribuir un valor entre varios miembros" }
+        DISTRIBUTION: { label: "Distribution", icon: "⋔", desc: "Distribuir un valor entre varios miembros" },
+        FORMULA: { label: "Fórmula", icon: "ƒ", desc: "Grabar en el cubo el resultado de un SELECT: [MEDIDA, DIM=valor] = SELECT …" }
     },
 
     typeChoices() {
@@ -320,6 +321,10 @@ const Functions = {
         }
         if (tipo === "REVALUE") {
             config.revalue = { kind: "PERCENT", amountMode: "CONST", amountConst: "", amountVarId: "" };
+        }
+        if (tipo === "FORMULA") {
+            const m = ((cube.measures || [])[0] || {}).name || "MEDIDA";
+            config.formula = `-- [MEDIDA, DIMENSIÓN=valor fijo, …] = SELECT <resto de dimensiones>, <expresión> AS VALOR FROM …\n[${m}] =\nSELECT *, 0 AS VALOR\nFROM {CUBO}\nWHERE FALSE`;
         }
         return config;
     },
@@ -688,6 +693,18 @@ const Functions = {
                 <span class="flow-screen-hint">Por defecto se aplican a todas las combinaciones ("All"/"Same"); cambia a valor(es) concretos o a una variable de la pantalla anterior.</span>
             </div>`;
 
+        if (tipo === "FORMULA") {
+            html = `
+            <div class="flow-screen-header"><strong>Fórmula</strong>
+                <span class="flow-screen-hint">Una o varias líneas <code>[MEDIDA, DIMENSIÓN=valor, …] = SELECT …</code>. El SELECT devuelve el resto de dimensiones del cubo con sus nombres y la columna <code>VALOR</code>; la que no salga ni a la izquierda ni en el SELECT se graba vacía (NULL). <code>@NOMBRE</code> es una variable de la pantalla; <code>{CUBO}</code>, este cubo ya sumado. Se graba la diferencia con lo que ya hay, de modo que queda igual a VALOR; lo que el SELECT no devuelve no se toca. Todo o nada (transacción).</span>
+            </div>
+            <textarea id="funcFormulaText" class="func-formula" spellcheck="false" rows="16" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:13px;padding:10px;border:1px solid #cbd2dc;border-radius:8px">${UI.escapeHtml(this.config.formula || "")}</textarea>
+            <div class="form-hint">Dimensiones: ${cube.dims.map(d => UI.escapeHtml(d.colId)).join(", ") || "—"} · Medidas: ${cube.measures.map(m => UI.escapeHtml(m.name)).join(", ") || "—"}</div>`;
+            part.innerHTML = html;
+            const ta = document.getElementById("funcFormulaText");
+            ta.addEventListener("input", () => { this.config.formula = ta.value; });
+            return;
+        }
         if (tipo === "DISTRIBUTION") {
             html += `<div class="module-empty module-empty--inline">La función Distribution estará disponible próximamente.</div>`;
         } else if (!cube.dims.length && !cube.measures.length) {
@@ -1319,7 +1336,10 @@ const Functions = {
 
         try {
             const values = this.collectRunScreenValues();
-            const sql = this.buildFunctionSql(this.runRecord, this.runCube, this.runConfig, values);
+            const sql = this.runRecord.TIPO === "FORMULA"
+                ? await this.buildFormulaSql(this.project, this.runCube, this.runConfig, values, this.runScreen)
+                : this.buildFunctionSql(this.runRecord, this.runCube, this.runConfig, values);
+            if (!sql && this.runRecord.TIPO === "FORMULA") return;   // ya avisado: ningún SELECT devuelve filas
             if (!sql) {
                 UI.toast("No se ha podido generar el SQL: revisa que haya medidas seleccionadas y, si aplica, un incremento válido.", "error");
                 return;
@@ -1352,10 +1372,21 @@ const Functions = {
         }
     },
 
+    /** Fórmula: script con transacción (js/function-formula.js). null si ningún SELECT devuelve filas. */
+    async buildFormulaSql(project, cube, config, values, screen) {
+        const types = {};
+        this.flatVars(screen || { blocks: [] }).forEach(v => { if (v && v.name) types[v.name] = v.type || ""; });
+        const r = await FunctionFormula.compile(
+            { table: Provider.qualify(project.DATASET, cube.table), dims: cube.dims || [], measures: cube.measures || [] },
+            config.formula || "", values || {}, types);
+        if (!r.sql && typeof UI !== "undefined" && UI.toast && document.getElementById("funcRunExecute")) UI.toast("Ningún SELECT de la fórmula devuelve filas: no hay nada que grabar.", "info");
+        return r.sql;
+    },
+
     async runInBackground(runId, sql) {
         try {
-            // Varias sentencias separadas por ';' (caso Copy: DELETE + INSERT).
-            const statements = sql.split(/;\s*\n/).map(s => s.trim()).filter(Boolean);
+            // Varias sentencias separadas por ';' (caso Copy: DELETE + INSERT). Un script con transacción (Fórmula) va entero.
+            const statements = /^\s*BEGIN\s+TRANSACTION/i.test(sql) ? [sql] : sql.split(/;\s*\n/).map(s => s.trim()).filter(Boolean);
             for (const stmt of statements) {
                 await Provider.runQuery(stmt);
             }
