@@ -2573,24 +2573,28 @@ var FL_OPTS={
 };
 var FL_HTYPE={INTEGER:'number',FLOAT:'number',NUMERIC:'number',DATE:'date',DATETIME:'datetime-local',TIMESTAMP:'datetime-local'};
 var FL_EST={PENDIENTE:['Pendiente','pend'],EN_CURSO:['En ejecuci\u00F3n','run'],OK:['Completado','ok'],ERROR:['Error','bad']};
-function flTitle(b,st){ return b.title||(st&&st.def&&st.def.title)||b.refName||'Flujo de carga'; }
-function flNote(b){ return '<div class="card" data-block="flowRun">'+(b.title?'<h3 style="margin-bottom:10px">'+esc(tok(b.title))+'</h3>':'')+'<p class="tu-sub">'+esc('Flujo de carga'+(b.refName?' \u00AB'+b.refName+'\u00BB':'')+': se ejecuta y se sigue desde Draco Planning.')+'</p></div>'; }
+/* El mismo bloque sirve para una FUNCI\u00D3N de Planning (src:'fn'): mismas variables y monitor; pide a Draco fn.* en vez de fl.* */
+function flKind(b){ return (b&&b.src==='fn')?'Funci\u00F3n':'Flujo de carga'; }
+function flOp(id,op){ var b=FLB[id]; return ((b&&b.src==='fn')?'fn.':'fl.')+op; }
+function flTitle(b,st){ return b.title||(st&&st.def&&st.def.title)||b.refName||flKind(b); }
+function flNote(b){ return '<div class="card" data-block="flowRun">'+(b.title?'<h3 style="margin-bottom:10px">'+esc(tok(b.title))+'</h3>':'')+'<p class="tu-sub">'+esc(flKind(b)+(b.refName?' \u00AB'+b.refName+'\u00BB':'')+': se ejecuta y se sigue desde Draco Planning.')+'</p></div>'; }
 function flShell(b,id){ FLB[id]=b; return '<div class="card tu fl" data-fl="'+id+'" data-block="flowRun"></div>'; }
 function flMsg(b,text){ return '<div class="tu-head"><h3>'+esc(tok(flTitle(b)))+'</h3></div><p class="tu-sub">'+esc(text)+'</p>'; }
 function flMountAll(force){ [].forEach.call(document.querySelectorAll('.fl[data-fl]'),function(el){ if(force||!el.getAttribute('data-mounted')) flMount(el); }); }
 function flMount(el){
   var id=el.getAttribute('data-fl'), b=FLB[id]; if(!b) return; el.setAttribute('data-mounted','1');
-  if(EDIT){ el.innerHTML=flMsg(b,'Flujo de carga'+(b.refName?' \u00AB'+b.refName+'\u00BB':'')+'. Pulsa \u00ABVista previa\u00BB para ver sus variables, ejecutarlo y seguir el monitor.'); return; }
-  if(!b.ref){ el.innerHTML=flMsg(b,'Elige el flujo de carga en las propiedades de este bloque.'); return; }
-  if(!HOSTON){ el.innerHTML=flMsg(b,'Este flujo se ejecuta y se sigue desde Draco Planning.'); return; }
+  var fn=b.src==='fn';
+  if(EDIT){ el.innerHTML=flMsg(b,flKind(b)+(b.refName?' \u00AB'+b.refName+'\u00BB':'')+'. Pulsa \u00ABVista previa\u00BB para ver sus variables, ejecutarl'+(fn?'a':'o')+' y seguir el monitor.'); return; }
+  if(!b.ref){ el.innerHTML=flMsg(b,fn?'Elige la funci\u00F3n en las propiedades de este bloque.':'Elige el flujo de carga en las propiedades de este bloque.'); return; }
+  if(!HOSTON){ el.innerHTML=flMsg(b,(fn?'Esta funci\u00F3n':'Este flujo')+' se ejecuta y se sigue desde Draco Planning.'); return; }
   var st=FLS[id];
-  if(!st||st.ref!==b.ref){ st=FLS[id]={ref:b.ref,status:'loading',view:b.view==='monitor'?'monitor':'screen',vals:{},sel:{},files:{},errors:[],busy:false,mon:null}; flLoad(id); }
+  if(!st||st.ref!==b.ref){ st=FLS[id]={ref:b.ref,fn:b.src==='fn',status:'loading',view:b.view==='monitor'?'monitor':'screen',vals:{},sel:{},files:{},errors:[],busy:false,mon:null}; flLoad(id); }
   flRender(id);
   if(st.view==='monitor'&&st.status==='ready') flPoll(id,true);
 }
 function flLoad(id){
   var st=FLS[id];
-  dcall('fl.describe',{ref:st.ref}).then(function(d){ if(FLS[id]!==st) return; st.def=d; st.status='ready'; flRender(id); if(st.view==='monitor') flPoll(id,true); },
+  dcall(flOp(id,'describe'),{ref:st.ref}).then(function(d){ if(FLS[id]!==st) return; st.def=d; st.status='ready'; flRender(id); if(st.view==='monitor') flPoll(id,true); },
     function(err){ if(FLS[id]!==st) return; st.status='error'; st.err=err; flRender(id); });
 }
 function flEach(st,fn){ ((st.def&&st.def.blocks)||[]).forEach(function(bk){ if(bk.kind==='variable') fn(bk.variable); else if(bk.kind==='frame') (bk.blocks||[]).forEach(function(x){ if(x.kind==='variable') fn(x.variable); }); }); }
@@ -2640,7 +2644,7 @@ function flBlocks(st,list){
 }
 function flChain(st){
   var ch=(st.def&&st.def.chain)||[], m=st.mon||{}, steps=m.steps||{};
-  if(!ch.length) return '<div class="tu-state">Este flujo no tiene pasos.</div>';
+  if(!ch.length) return '<div class="tu-state">Este flujo no tiene pasos.</div>';   /* una funci\u00F3n es un paso */
   return '<div class="fl-chain">'+ch.map(function(c,i){
     var s=steps[c.id], e=(s&&s.estado)||'PENDIENTE', L=FL_EST[e]||[e,'pend'];
     return (i?'<span class="fl-arrow" aria-hidden="true">\u2192</span>':'')+'<div class="fl-step fl-'+L[1]+'"'+(s&&s.mensaje?' title="'+esc(s.mensaje)+'"':'')+'><div class="fl-sn">'+(c.name?esc(c.name):'<i>Interfaz eliminada</i>')+'</div><div class="fl-sm"><i class="fl-dot"></i>'+esc(L[0])+(s&&s.filas!=null&&s.filas!==''&&isFinite(Number(s.filas))?' \u00B7 '+fmt(Number(s.filas),0)+(Number(s.filas)===1?' fila':' filas'):'')+'</div></div>';
@@ -2651,7 +2655,7 @@ function flMonitor(st){
   if(!m) return '<div class="tu-state"><span class="tu-spin"></span> Consultando el estado\u2026</div>';
   if(m.err) return '<div class="tu-state">No se pudo consultar el estado: '+esc(m.err)+'</div>';
   var h=flChain(st);
-  if(!m.run) return h+'<div class="fl-foot"><span class="tu-sub">Todav\u00EDa no se ha ejecutado este flujo.</span></div>';
+  if(!m.run) return h+'<div class="fl-foot"><span class="tu-sub">'+(st.fn?'Todav\u00EDa no se ha ejecutado esta funci\u00F3n.':'Todav\u00EDa no se ha ejecutado este flujo.')+'</span></div>';
   var L=FL_EST[m.run.estado]||[m.run.estado,'pend'], ok=0, n=((st.def&&st.def.chain)||[]).length; Object.keys(m.steps||{}).forEach(function(k){ if(m.steps[k].estado==='OK') ok++; });
   return h+'<div class="fl-foot"><span class="fl-badge fl-'+L[1]+'"><i class="fl-dot"></i>'+esc(L[0])+'</span><span class="tu-sub">'+ok+'/'+n+' pasos completados'+(m.run.inicio?' \u00B7 '+esc(m.run.inicio):'')+'</span>'
     +'<button type="button" class="tu-btn fl-refresh" data-fl-act="refresh">\u21BB Actualizar</button></div>'
@@ -2659,16 +2663,16 @@ function flMonitor(st){
 }
 function flRender(id){
   var el=document.querySelector('.fl[data-fl="'+id+'"]'), st=FLS[id], b=FLB[id]; if(!el||!st) return;
-  if(st.status==='loading'){ el.innerHTML=flMsg(b,'')+'<div class="tu-state"><span class="tu-spin"></span> Cargando el flujo\u2026</div>'; return; }
-  if(st.status==='error'){ el.innerHTML=flMsg(b,(st.err&&st.err.message)||'No se pudo cargar el flujo.')+'<button type="button" class="tu-btn" data-fl-act="reload">Reintentar</button>'; return; }
+  if(st.status==='loading'){ el.innerHTML=flMsg(b,'')+'<div class="tu-state"><span class="tu-spin"></span> '+(st.fn?'Cargando la funci\u00F3n':'Cargando el flujo')+'\u2026</div>'; return; }
+  if(st.status==='error'){ el.innerHTML=flMsg(b,(st.err&&st.err.message)||(st.fn?'No se pudo cargar la funci\u00F3n.':'No se pudo cargar el flujo.'))+'<button type="button" class="tu-btn" data-fl-act="reload">Reintentar</button>'; return; }
   var d=st.def, nsteps=(d.chain||[]).length, onlyMon=(b.view==='monitor');
-  var head='<div class="tu-head"><h3>'+esc(tok(flTitle(b,st)))+'</h3><span class="tu-sub">'+esc(d.name)+' \u00B7 '+nsteps+' paso'+(nsteps===1?'':'s')+'</span></div>';
+  var head='<div class="tu-head"><h3>'+esc(tok(flTitle(b,st)))+'</h3><span class="tu-sub">'+esc(d.name)+(st.fn?' \u00B7 funci\u00F3n'+(d.type?' '+esc(d.type):''):' \u00B7 '+nsteps+' paso'+(nsteps===1?'':'s'))+'</span></div>';
   var tabs=onlyMon?'':'<div class="fl-tabs" role="tablist"><button type="button" role="tab" data-fl-tab="screen" class="'+(st.view==='screen'?'on':'')+'">Variables</button><button type="button" role="tab" data-fl-tab="monitor" class="'+(st.view==='monitor'?'on':'')+'">Monitor</button></div>';
   var body;
   if(st.view==='monitor'||onlyMon) body=flMonitor(st);
   else {
     var banner=(st.errors&&st.errors.length)?'<div class="fl-banner"><b>Revisa estos campos antes de ejecutar:</b><ul>'+st.errors.map(function(e){ return '<li>'+esc(e.message)+'</li>'; }).join('')+'</ul></div>':'';
-    var bl=(d.blocks||[]).length?'<div class="fl-grid">'+flBlocks(st,d.blocks)+'</div>':'<div class="tu-state">Este flujo no tiene variables de pantalla: se ejecuta tal cual.</div>';
+    var bl=(d.blocks||[]).length?'<div class="fl-grid">'+flBlocks(st,d.blocks)+'</div>':'<div class="tu-state">'+(st.fn?'Esta funci\u00F3n':'Este flujo')+' no tiene variables de pantalla: se ejecuta tal cual.</div>';
     body=banner+bl+'<div class="fl-act"><button type="button" class="tu-btn tu-pri" data-fl-act="run"'+(st.busy?' disabled':'')+'>'+(st.busy?'<span class="tu-spin"></span> '+esc(st.busyText||'Lanzando\u2026'):'\u25B6 Ejecutar')+'</button></div>';
   }
   el.innerHTML=head+tabs+body;
@@ -2678,7 +2682,7 @@ function flPoll(id,now){
   var go=function(){
     var el=document.querySelector('.fl[data-fl="'+id+'"]'), b=FLB[id];
     if(FLS[id]!==st||(!st.wait&&(!el||(st.view!=='monitor'&&!(b&&b.view==='monitor'))))) return;   /* lo lanzado desde aqu\u00ED se sigue aunque no se mire el monitor */
-    dcall('fl.status',{ref:st.ref}).then(function(m){
+    dcall(flOp(id,'status'),{ref:st.ref}).then(function(m){
       if(FLS[id]!==st) return; st.mon=m; if(st.view==='monitor'||(b&&b.view==='monitor')) flRender(id);
       var on=m.run&&(m.run.estado==='EN_CURSO'||m.run.estado==='PENDIENTE');
       if(st.wait){ st.wait.bad=0; if(!on&&((m.run&&m.run.id===st.wait.id)||++st.wait.n>10)) flDone(st,m); else on=true; }
@@ -2692,7 +2696,8 @@ function flPoll(id,now){
 function flDone(st,m){
   var run=m.run&&m.run.id===st.wait.id?m.run:null, n=0, some=!run; st.wait=null;
   if(run) Object.keys(m.steps||{}).forEach(function(k){ var s=m.steps[k]; if(s.estado==='OK'){ var f=Number(s.filas); if(s.filas==null||s.filas===''||!isFinite(f)) some=true; else { n+=f; if(f>0) some=true; } } });
-  if(run&&run.estado==='ERROR') tuToast('La carga ha terminado con error: '+(run.mensaje||'m\u00EDralo en el monitor.'),'bad');
+  if(run&&run.estado==='ERROR') tuToast((st.fn?'La funci\u00F3n ha terminado con error: ':'La carga ha terminado con error: ')+(run.mensaje||'m\u00EDralo en el monitor.'),'bad');
+  else if(run&&st.fn) tuToast('\u2714 Funci\u00F3n completada','ok');
   else if(run) tuToast('\u2714 Carga completada'+(n?': '+fmt(n,0)+(n===1?' fila':' filas'):''),'ok');
   if(some) dataReload();
 }
@@ -2719,14 +2724,14 @@ function flRun(id){
   flEach(st,function(v){ if(v.type==='FILE'||v.selectMode==='multiple'||v.selectMode==='cualquiera') return; vals[v.name]=(v.type==='BOOLEAN')?!!st.vals[v.name]:(st.vals[v.name]==null?'':st.vals[v.name]); });
   var files={}; Object.keys(st.files).forEach(function(k){ if(st.files[k]) files[k]=st.files[k]; });
   st.busy=true; st.busyText=Object.keys(files).length?'Subiendo ficheros y lanzando\u2026':'Lanzando\u2026'; st.errors=[]; flRender(id);
-  dcall('fl.run',{ref:st.ref,values:vals,sel:st.sel,files:files}).then(function(r){
+  dcall(flOp(id,FLB[id]&&FLB[id].src==='fn'?'start':'run'),{ref:st.ref,values:vals,sel:st.sel,files:files}).then(function(r){
     if(FLS[id]!==st) return; st.busy=false; tuToast('\u25B6 \u00AB'+(r&&r.name||st.def.name)+'\u00BB lanzado','ok');
     st.wait=r&&r.runId?{id:r.runId,n:0,bad:0}:null;
     st.view='monitor'; st.mon=null; flRender(id); flPoll(id,true);
   },function(err){
     if(FLS[id]!==st) return; st.busy=false;
     if(err&&err.code==='INVALID'&&err.details&&err.details.errors) st.errors=err.details.errors;
-    tuToast((err&&err.message)||'No se pudo lanzar el flujo.','bad'); flRender(id);
+    tuToast((err&&err.message)||(FLB[id]&&FLB[id].src==='fn'?'No se pudo lanzar la funci\u00F3n.':'No se pudo lanzar el flujo.'),'bad'); flRender(id);
   });
 }
 function flUnbad(t){ if(t.classList&&t.classList.contains('fl-bad')) t.classList.remove('fl-bad'); var f=t.closest&&t.closest('.fl-bad-f'); if(f) f.classList.remove('fl-bad-f'); }
@@ -5247,7 +5252,7 @@ function validate(spec){
     }
     if(b.type==='flowRun'){
       if(b.ref!==undefined&&typeof b.ref!=='string') e.push(p+': "ref" debe ser texto.');
-      if(!b.ref) w.push(p+': elige el flujo de carga en las propiedades del bloque.');
+      if(!b.ref) w.push(p+(b.src==='fn'?': elige la funci\u00F3n en las propiedades del bloque.':': elige el flujo de carga en las propiedades del bloque.'));
     }
     if(b.type==='tableUpdate'){
       if(b.ref!==undefined&&typeof b.ref!=='string') e.push(p+': "ref" debe ser texto.');
@@ -6167,6 +6172,7 @@ function edTemplate(type){
   switch(type){
     case 'tableUpdate': return {type:'tableUpdate',title:'',ref:'',refName:'',values:{}};
     case 'flowRun': return {type:'flowRun',title:'',ref:'',refName:''};
+    case 'funcRun': return {type:'flowRun',src:'fn',title:'',ref:'',refName:''};      /* bloque de funci\u00F3n: mismo bloque, otro origen */
     case 'buttons': return {type:'buttons',align:'left',items:[{id:btNewId(),label:'Bot\u00F3n',style:'primary',actions:[]}]};
     case 'dracoTable': return {type:'dracoTable',title:'',ref:'',refName:''};
     case 'dracoChart': return {type:'dracoChart',title:'',ref:'',refName:'',kind:'bar',seriesIn:'cols',rows:'all'};
@@ -6985,8 +6991,8 @@ function palRender(){
     var closed=!!sbState.groups[g.g];
     h+='<div class="pal-g"><button class="pal-gh" data-pg="'+esc(g.g)+'" aria-expanded="'+(!closed)+'"><span class="chev">'+(closed?'▸':'▾')+'</span>'+esc(g.g)+'</button>';
     if(!closed) h+='<div class="pal-grid">'+g.items.map(function(it){
-      var off=(it.id==='nav')||(it.id==='hero'&&has('hero'))||(it.id==='footer'&&has('footer'))||(it.id==='tableUpdate'&&!HOSTED)||(it.id==='flowRun'&&!HOSTED)||(it.id==='dracoTable'&&!HOSTED)||(it.id==='dracoVar'&&!HOSTED)||(it.id==='dracoSwitch'&&!HOSTED)||(it.id==='dracoChart'&&!HOSTED)||(it.id==='dracoKpi'&&!HOSTED);
-      return '<button class="pal-it" data-pal="'+esc(it.id)+'" draggable="'+(off?'false':'true')+'"'+(off?' disabled':'')+' title="'+esc(it.t+(off?((it.id==='tableUpdate'||it.id==='flowRun'||it.id==='dracoTable'||it.id==='dracoVar'||it.id==='dracoSwitch'||it.id==='dracoChart'||it.id==='dracoKpi')?' (solo disponible dentro de Draco Planning)':' (ya existe en la página)'):''))+'">'+ico(it.i,22)+'<span>'+esc(it.l)+'</span></button>';
+      var off=(it.id==='nav')||(it.id==='hero'&&has('hero'))||(it.id==='footer'&&has('footer'))||(it.id==='tableUpdate'&&!HOSTED)||(it.id==='flowRun'&&!HOSTED)||(it.id==='funcRun'&&!HOSTED)||(it.id==='dracoTable'&&!HOSTED)||(it.id==='dracoVar'&&!HOSTED)||(it.id==='dracoSwitch'&&!HOSTED)||(it.id==='dracoChart'&&!HOSTED)||(it.id==='dracoKpi'&&!HOSTED);
+      return '<button class="pal-it" data-pal="'+esc(it.id)+'" draggable="'+(off?'false':'true')+'"'+(off?' disabled':'')+' title="'+esc(it.t+(off?((it.id==='tableUpdate'||it.id==='flowRun'||it.id==='funcRun'||it.id==='dracoTable'||it.id==='dracoVar'||it.id==='dracoSwitch'||it.id==='dracoChart'||it.id==='dracoKpi')?' (solo disponible dentro de Draco Planning)':' (ya existe en la página)'):''))+'">'+ico(it.i,22)+'<span>'+esc(it.l)+'</span></button>';
     }).join('')+'</div>';
     h+='</div>';
   });
@@ -7624,17 +7630,27 @@ BLn.flowRun='Flujo de carga'; BIc.flowRun='flow';
 IC['flow']='<rect x="2" y="8.5" width="6" height="7" rx="1.5"/><rect x="16" y="8.5" width="6" height="7" rx="1.5"/><path d="M8 12h7M12.5 9.5 15 12l-2.5 2.5"/>';
 (function(){
   var g=PAL.filter(function(x){ return x.g==='Datos'; })[0], i=g.items.map(function(x){ return x.id; }).indexOf('tableUpdate');
-  g.items.splice(i+1,0,{id:'flowRun',l:'Flujo de carga',i:'flow',t:'Pantalla de un flujo de carga de Draco: sus variables, el bot\u00F3n Ejecutar y el monitor de pasos. Solo disponible dentro de Draco Planning.'});
+  g.items.splice(i+1,0,{id:'flowRun',l:'Flujo de carga',i:'flow',t:'Pantalla de un flujo de carga de Draco: sus variables, el bot\u00F3n Ejecutar y el monitor de pasos. Solo disponible dentro de Draco Planning.'},
+    {id:'funcRun',l:'Funci\u00F3n de Planning',i:'flow',t:'Pantalla de una funci\u00F3n de Draco (Copy, Revalue, F\u00F3rmula\u2026): sus variables, el bot\u00F3n Ejecutar y el monitor; al terminar se vuelven a leer tablas y KPIs. Solo disponible dentro de Draco Planning.'});
 })();
-var FLV={list:null,listP:null};
-function flEnsureList(force){
-  if(FLV.list&&!force) return Promise.resolve(FLV.list);
-  if(FLV.listP) return FLV.listP;
-  FLV.listP=tuCall('fl.list').then(function(l){ FLV.list=l; FLV.listP=null; return l; },function(e){ FLV.listP=null; throw e; });
-  return FLV.listP;
+var FLV={list:null,listP:null}, FNV={list:null,listP:null};
+function flEnsureList(force,fn){
+  var V=fn?FNV:FLV;
+  if(V.list&&!force) return Promise.resolve(V.list);
+  if(V.listP) return V.listP;
+  V.listP=tuCall(fn?'fn.list':'fl.list').then(function(l){ V.list=l; V.listP=null; return l; },function(e){ V.listP=null; throw e; });
+  return V.listP;
 }
 function flSelBlock(){ var r=edResolve(edSel); return (r&&r.kind==='block'&&r.obj&&r.obj.type==='flowRun')?r.obj:null; }
 function edFL(b){
+  if(b.src==='fn'){
+    var hf=gText('T\u00EDtulo','title',b.title,'Si lo dejas vac\u00EDo, el nombre de la funci\u00F3n');
+    if(!HOSTED) return hf+'<div class="insp-sec">Funci\u00F3n</div>'+edNote('Elegir la funci\u00F3n solo se puede hacer dentro de Draco Planning (generador de informes). Aqu\u00ED se conserva lo ya elegido.')+(b.ref?'<p class="insp-hint"><b>'+esc(b.refName||b.ref)+'</b></p>':'');
+    return hf+'<div class="insp-sec">Funci\u00F3n</div><div id="flViewBox"><p class="insp-hint">Cargando las funciones del proyecto\u2026</p></div>'
+      +'<div class="insp-sec">Opciones</div>'
+      +gSel('Mostrar','view',b.view||'',[['','Variables y monitor (pesta\u00F1as)'],['monitor','Solo el monitor']])
+      +'<p class="insp-hint">La funci\u00F3n y sus variables se definen en Draco \u25B8 Funciones. Se ejecuta con la sesi\u00F3n de quien pulsa y, al terminar bien, se vuelven a leer las tablas, gr\u00E1ficos y KPIs de la p\u00E1gina.</p>';
+  }
   var h=gText('T\u00EDtulo','title',b.title,'Si lo dejas vac\u00EDo, el t\u00EDtulo de la pantalla del flujo');
   if(!HOSTED) return h+'<div class="insp-sec">Flujo de carga</div>'+edNote('Elegir el flujo solo se puede hacer dentro de Draco Planning (generador de informes). Aqu\u00ED se conserva lo ya elegido.')+(b.ref?'<p class="insp-hint"><b>'+esc(b.refName||b.ref)+'</b></p>':'');
   return h+'<div class="insp-sec">Flujo de carga</div><div id="flViewBox"><p class="insp-hint">Cargando los flujos del proyecto\u2026</p></div>'
@@ -7646,11 +7662,18 @@ function flAfterRender(){
   if(!HOSTED) return;
   var b=flSelBlock(); if(!b||!$('flViewBox')) return;
   var bid=edSel.bid, still=function(){ return edSel&&edSel.bid===bid; };
-  flEnsureList().then(function(){ if(still()) flPaintView(); },function(e){ if(still()) tuPaintErr('flViewBox',e,function(){ FLV.list=null; edRender(); }); });
+  var fn=b.src==='fn';
+  flEnsureList(false,fn).then(function(){ if(still()) flPaintView(); },function(e){ if(still()) tuPaintErr('flViewBox',e,function(){ (fn?FNV:FLV).list=null; edRender(); }); });
 }
 function flPaintView(){
   var b=flSelBlock(), el=$('flViewBox'); if(!b||!el) return;
-  var L=FLV.list||[], cur=L.filter(function(x){ return x.id===b.ref; })[0];
+  var fn=b.src==='fn', L=(fn?FNV:FLV).list||[], cur=L.filter(function(x){ return x.id===b.ref; })[0];
+  if(fn){
+    var o2='<option value="">\u2014 elige una funci\u00F3n \u2014</option>'+L.map(function(x){ return '<option value="'+esc(x.id)+'"'+(x.id===b.ref?' selected':'')+'>'+esc(x.name+' ('+x.type+')')+'</option>'; }).join('');
+    if(b.ref&&!cur) o2+='<option value="'+esc(b.ref)+'" selected>'+esc((b.refName||b.ref)+' (ya no existe)')+'</option>';
+    el.innerHTML='<label class="ef"><span>Funci\u00F3n</span><select data-flview>'+o2+'</select></label>'+(L.length?'':'<p class="insp-hint">Este proyecto todav\u00EDa no tiene funciones. Cr\u00E9alas en Draco \u25B8 Funciones.</p>');
+    return;
+  }
   var opts='<option value="">\u2014 elige un flujo \u2014</option>'+L.map(function(x){ return '<option value="'+esc(x.id)+'"'+(x.id===b.ref?' selected':'')+'>'+esc(x.name)+'</option>'; }).join('');
   if(b.ref&&!cur) opts+='<option value="'+esc(b.ref)+'" selected>'+esc((b.refName||b.ref)+' (ya no existe)')+'</option>';
   el.innerHTML='<label class="ef"><span>Flujo</span><select data-flview>'+opts+'</select></label>'
@@ -7659,7 +7682,7 @@ function flPaintView(){
 }
 function flPickView(ref){
   var b=flSelBlock(); if(!b) return; edPrevSel=edSel;
-  var cur=(FLV.list||[]).filter(function(x){ return x.id===ref; })[0];
+  var cur=((b.src==='fn'?FNV:FLV).list||[]).filter(function(x){ return x.id===ref; })[0];
   b.ref=ref||''; b.refName=cur?cur.name:'';
   edSync(true); edRender();
 }
