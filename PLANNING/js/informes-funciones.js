@@ -65,7 +65,7 @@ const InformesFunciones = {
             throw this.fail("BAD_INPUT", `No se ha podido generar el SQL de «${rec.NOMBRE}»: revisa sus medidas y variables.`);
         }
         const runId = Provider.newId();
-        const q = (s) => String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        const q = (s) => String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
         await Provider.runQuery(`INSERT INTO ${Provider.qualifyControl(F.RUN_TABLE)}
             (RUN_ID, PROYECTO_ID, FUNCION_ID, ESTADO, SQL_TEXT, VARIABLES_JSON, USUARIO, FECHA_INICIO)
             VALUES ('${Provider.esc(runId)}', '${Provider.esc(project.PROYECTO_ID)}', '${Provider.esc(ref)}',
