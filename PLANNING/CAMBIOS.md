@@ -11,7 +11,15 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - **Informes con los dos ejes estáticos:** si filas y columnas filtran por atributos con el mismo nombre de dimensiones distintas, la consulta (BASE/TAGGED con ROW_IDS y COLUMN_IDS) podría dar el mismo «ambiguous» que tenían los híbridos. No probado; corregirlo igual si aparece.
 - **Tarjetas con etiqueta según el valor:** la etiqueta pequeña de una tarjeta es texto fijo (no admite $$KPI$$ ni cambia de color). Para la conciliación haría falta que dijera «Diferencias»/«Sin diferencias» según el KPI de diferencia y que se pusiera en rojo si no es 0. Los contadores de arriba del panel (Escenarios OK, Con diferencias, Sociedades afectadas) siguen siendo fijos por lo mismo.
 - **Minigráfico de KPIs: columna del periodo.** Un KPI que entra en un KPI calculado con minigráfico debería usar la columna de periodo del calculado si él no tiene una propia. Hoy, sin indicarla, es `PERIODO`, que en `bqv_reporting` no existe (allí es `FISCPER`): «Name PERIODO not found inside f». Mientras tanto, poner `FISCPER` en «Columna del periodo en el cubo».
+- **Contraer y expandir en tablas con un eje fijo (modo híbrido):** las filas de la jerarquía se pintan como lista con sangría, sin ▾/▸ para plegar nodos.
+- **Llevar al add-in** el arreglo del modo híbrido (ramas que se acaban, profundidad y formato de las líneas calculadas).
 - **Minigráfico de KPIs: una sola consulta.** Las tendencias se piden con una consulta por KPI, una detrás de otra; juntarlas como los valores (una consulta, una columna por KPI, agrupada por periodo).
+
+## Tablas con un eje fijo (híbrido) y jerarquías con ramas que se acaban
+- Una sociedad colgada de un nodo con los niveles siguientes vacíos (G99 bajo «Grupo Telefónica») pisaba el total del nodo: «Grupo Telefónica» salía solo con el valor de G99. Ahora el nodo es la suma de todo lo de debajo (se descarta la fila repetida, como ya se hacía en el modo dinámico).
+- La profundidad de cada fila se mide hasta el último nivel con valor (no hasta el primero vacío).
+- En el informe, la raíz de la jerarquía cuenta para la sangría (antes su primer hijo subía a su altura).
+- Una columna calculada sin formato propio (p. ej. «Diferencia») toma el de la medida.
 
 ## Bloque «Función de Planning»
 - Nuevo bloque en Datos (solo dentro de Draco Planning): la pantalla de una función de Draco ▸ Funciones con sus variables, ▶ Ejecutar y el monitor de la última ejecución (estado, inicio y mensaje de error). Es el mismo bloque y aspecto que «Flujo de carga» (`flowRun` con `src:'fn'`).

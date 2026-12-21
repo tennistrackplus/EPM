@@ -3925,11 +3925,36 @@ async function buildSQLHybrid(context, editReportGrid, relGrid, measuresGrid, at
             + lineIds + " AS LINE_IDS" + CRLF
             + "    FROM BASE" + CRLF + ")," + CRLF + CRLF;
         excSrc = { lineRef: "LINE_ID", colRef: n => n, mRef: a => a, from: lineFrom };
-        sql += "AGG AS (" + CRLF
-            + "    SELECT LINE_ID" + dynNames.map(n => ", " + n).join("") + gSel(n => n) + measureCols.map(m => ", SUM(" + m.alias + ") AS " + m.alias).join("") + CRLF
-            + lineFrom
-            + "    " + groupBy("LINE_ID", n => n) + CRLF
-            + ")" + CRLF + CRLF;
+        // [Tablas Draco] Ramas que se acaban (p. ej. G99 colgada de «Grupo Telefónica» con los niveles siguientes vacíos):
+        // en los conjuntos más profundos su fila tiene la misma clave que el nodo (nodo + NULL) y lo pisaba al pintar
+        // (el nodo salía con el valor de G99 solo). Se descarta, en cada conjunto, la fila cuyo nivel más profundo viene
+        // vacío en los datos (ya está sumada en su nodo). Igual que dracoEmptyLevelWrap en el modo Dinámico.
+        const elConds = [], elKeys = [];
+        hierFields.forEach(h => {
+            const lv = h.levels.map(l => dynNames[l.col]);
+            const gi = (n) => { let i = elKeys.indexOf(n); if (i === -1) { elKeys.push(n); i = elKeys.length - 1; } return "DRC_HG_" + i; };
+            for (let i = 1; i < lv.length; i++) {
+                elConds.push("(" + gi(lv[i]) + " = 0" + (i + 1 < lv.length ? " AND " + gi(lv[i + 1]) + " = 1" : "") + " AND " + lv[i] + " IS NULL)");
+            }
+        });
+        const aggSel = "    SELECT LINE_ID" + dynNames.map(n => ", " + n).join("") + gSel(n => n) + measureCols.map(m => ", SUM(" + m.alias + ") AS " + m.alias).join("");
+        if (elConds.length) {
+            sql += "AGG AS (" + CRLF
+                + "    SELECT LINE_ID" + dynNames.map(n => ", " + n).join("") + gFlags.map((n, i) => ", DRC_G_" + i).join("") + measureCols.map(m => ", " + m.alias).join("") + CRLF
+                + "    FROM (" + CRLF
+                + aggSel + elKeys.map((n, i) => ", GROUPING(" + n + ") AS DRC_HG_" + i).join("") + CRLF
+                + lineFrom
+                + "    " + groupBy("LINE_ID", n => n) + CRLF
+                + "    ) DRC_HL" + CRLF
+                + "    WHERE NOT (" + elConds.join(" OR ") + ")" + CRLF
+                + ")" + CRLF + CRLF;   // [Tablas Draco] ramas que se acaban
+        } else {
+            sql += "AGG AS (" + CRLF
+                + aggSel + CRLF
+                + lineFrom
+                + "    " + groupBy("LINE_ID", n => n) + CRLF
+                + ")" + CRLF + CRLF;
+        }
     }
 
     // --- Agregación de excepción: AGG_E_n (la medida sumada por línea, columnas dinámicas y referencia; encima, la
@@ -4157,7 +4182,8 @@ async function jsonPaintHybrid(context, json, reportId, plan, editReportGrid) {
                     // (un texto NULL no la acorta), el valor es el texto de ese nivel.
                     const depthFld = fld.hostField || fld;
                     let depth = 0;
-                    while (depth < depthFld.levels.length && !isNull(t.mem.attrs[depthFld.levels[depth].col])) depth++;
+                    // [Tablas Draco] hasta el último nivel con valor (con niveles vacíos por el medio, no se corta en el primero)
+                    depthFld.levels.forEach((l, i) => { if (!isNull(t.mem.attrs[l.col])) depth = i + 1; });
                     if (depth > 0) {
                         const lv = fld.levels[Math.min(depth, fld.levels.length) - 1];
                         const v = t.mem.attrs[lv.col];
@@ -4268,7 +4294,9 @@ async function jsonPaintHybrid(context, json, reportId, plan, editReportGrid) {
     if (nTuples > 0) {
         const targets = [];
         for (let j = 0; j < nTuples; j++) targets.push(firstDyn + j);
-        applyDracoFormulaLines(sheet, reportId, staticLines, plan.staticIsRows, targets);
+        // [Tablas Draco] una línea calculada sin formato propio toma el de la medida (antes salía con todos los decimales)
+        const fmtDef = plan.lines.length ? dracoMeasureNumberFormatByName(reportId, plan.lines[0].measure) : "";
+        applyDracoFormulaLines(sheet, reportId, staticLines, plan.staticIsRows, targets, fmtDef);
     }
     if (props.overwriteStaticFormats) {
         await formatDracoStaticAxis(context, sheet, editReportGrid, plan.staticIsRows ? "rows" : "cols", staticLines);
@@ -4474,7 +4502,7 @@ async function formatDracoStaticAxis(context, sheet, editReportGrid, axis, scann
  *   isRows  : true si el eje Estático es Filas (las celdas van a lo ancho)
  *   targets : posiciones (columnas si isRows, filas si no) donde escribir
  */
-function applyDracoFormulaLines(sheet, reportId, lines, isRows, targets) {
+function applyDracoFormulaLines(sheet, reportId, lines, isRows, targets, defaultFormat) {
     const set = DracoCalcCellsByReport.get(dracoStateKey(reportId)) || new Set();
     const sorted = Array.from(new Set(targets)).sort((a, b) => a - b);
     // tramos contiguos de destino
@@ -4502,7 +4530,7 @@ function applyDracoFormulaLines(sheet, reportId, lines, isRows, targets) {
 
         // Formato de número (si se indicó). Con "barra", relleno con espacios
         // para dejar el número junto al extremo hacia el que crece su barra.
-        let numFmt = fmt || "";
+        let numFmt = fmt || defaultFormat || "";   // [Tablas Draco] defaultFormat: el de la medida (modo Híbrido)
         if (bar && bar.display === "bar") {
             const base = numFmt || "#,##0.00";
             numFmt = base.indexOf(";") !== -1 ? base : "* " + base + "\\ ;\\ -" + base + "* ;* " + base + "\\ ";
