@@ -40,7 +40,23 @@ const Provider = {
     async listLevel1() { const id = __dracoBQ().getGcpProject(); return id ? [{ id, label: id }] : []; },
     async listLevel2(project) { return (await __dracoP().listContainers()).map(id => ({ id, label: id })); },
     async listTables(project, dataset) { return (await __dracoP().listTablesInContainer(dataset)).map(id => ({ id, label: id })); },
-    async getTableFields(project, dataset, table) { return __dracoP().listColumns(dataset, table); }
+    async getTableFields(project, dataset, table) { return __dracoP().listColumns(dataset, table); },
+    // SQL del motor (commands.js) que depende del dialecto: Planning solo es BigQuery (mismo código que js/provider.js del add-in)
+    canWrite() { const b = __dracoBQ(); return !(b && typeof b.canWriteBigQuery === "function") || b.canWriteBigQuery(); },
+    arrayLiteral(items) { return "[" + (items || []).join(", ") + "]"; },
+    idArrayLines(pairs, idFieldName, CRLF) {
+        const structs = pairs.map(p => "STRUCT(" + p.id + " AS " + idFieldName + ", (" + p.cond + ") AS COND)");
+        return "ARRAY(" + CRLF
+            + "    SELECT " + idFieldName + " FROM UNNEST([" + CRLF
+            + structs.map(x => "        " + x).join("," + CRLF) + CRLF
+            + "    ])" + CRLF
+            + "    WHERE COND" + CRLF
+            + ")";
+    },
+    explodeFrom(source, items, sep) {
+        const s = sep === undefined ? " " : sep;
+        return source + "," + items.map(it => s + "UNNEST(" + it.array + ") AS " + it.alias).join(",");
+    }
 };
 // Por si algún resto de código llama a BQ en vez de a Provider: mismo puente.
 // Token y proyecto: los de la sesión de Planning (mismo origen; el token vive en su sessionStorage).
