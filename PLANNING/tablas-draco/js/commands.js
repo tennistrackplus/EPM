@@ -1605,12 +1605,12 @@ function buildDracoCalcCtes(relGrid, measuresGrid, atributesGrid, withSubtotals)
             conds.push(dracoCol(relGrid, spec.dim, A) + " IN (" + lits.join(", ") + ")");
 
             sql += "," + CRLF + "DRC_HID_" + i + " AS (" + CRLF
-                + (withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid)) + CRLF
-                + buildFrom(measuresGrid, null, relGrid) + CRLF
+                + dracoEmptyLevelWrap(withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid),
+                    CRLF + buildFrom(measuresGrid, null, relGrid) + CRLF
                 + buildJoins(relGrid) + CRLF
                 + "WHERE" + CRLF + conds.join(CRLF + "AND ") + CRLF
-                + (withSubtotals ? buildConfigSetsWithSubtotals(relGrid) : buildConfigSets(relGrid)) + CRLF
-                + ")";
+                + (withSubtotals ? buildConfigSetsWithSubtotals(relGrid) : buildConfigSets(relGrid)), dracoAxisTuples(relGrid, withSubtotals)) + CRLF
+                + ")";   // [Tablas Draco] ramas vacías
 
             // --- DRC_SRC_i
             const fromPrev = curCols.map(c => "p." + c + " AS " + c).join(", ");
@@ -5365,7 +5365,7 @@ function groupingSetTuplesToText(tuples) {
         texto += " )";
     });
     texto += " )";
-    return texto + dracoEmptyLevelHaving(tuples);   // [Tablas Draco]
+    return texto;   // [Tablas Draco] las ramas vacías se filtran fuera (dracoEmptyLevelWrap)
 }
 
 /*
@@ -5374,23 +5374,43 @@ function groupingSetTuplesToText(tuples) {
  * subtotal de su nivel y esa rama quedaban con la misma clave (nodo + NULL) y se pisaban: nodos repetidos o totales que
  * cambiaban. Se descarta, en cada conjunto, la fila cuyo nivel MÁS PROFUNDO viene vacío en los datos: la rama sigue en los
  * conjuntos más profundos (hasta su hoja), que es donde se pinta.
+ * Se filtra en una consulta exterior (no con HAVING: BigQuery no lo admite cuando el nivel y su texto son la misma columna):
+ * dentro se añaden GROUPING(x) y x como columnas (como DRC_BASE) y fuera se quitan con SELECT * EXCEPT.
  */
-function dracoEmptyLevelHaving(tuples) {
+function dracoEmptyLevelParts(tuples) {
     const isEmptyCol = c => /^CASE WHEN .* THEN NULL ELSE .* END$/.test(String(c));
     const aliasOf = c => { const m = /^CASE WHEN \(?([A-Za-z_][\w]*)\./.exec(String(c)); return m ? m[1] : null; };
-    const seen = new Set(), conds = [];
+    const keys = [], seen = new Set(), pairs = [];
+    const key = c => { let i = keys.indexOf(c); if (i === -1) { keys.push(c); i = keys.length - 1; } return i; };
     (tuples || []).forEach(t => {
         const cols = Array.from(new Set(t || []));
         for (let i = 0; i + 1 < cols.length; i++) {
             const a = cols[i], b = cols[i + 1];
             if (!isEmptyCol(a) || !isEmptyCol(b) || !aliasOf(a) || aliasOf(a) !== aliasOf(b)) continue;
-            const k = a + "" + b;
+            const k = a + "\u0001" + b;
             if (seen.has(k)) continue;
             seen.add(k);
-            conds.push("(GROUPING(" + a + ") = 0 AND GROUPING(" + b + ") = 1 AND " + a + " IS NULL)");
+            pairs.push([key(a), key(b)]);
         }
     });
-    return conds.length ? CRLF + "HAVING NOT (" + CRLF + "    " + conds.join(CRLF + "    OR ") + CRLF + ")" : "";
+    if (!pairs.length) return null;
+    const names = [];
+    const sel = keys.map((k, i) => { names.push("DRC_EG_" + i, "DRC_EK_" + i);
+        return "    GROUPING(" + k + ") AS DRC_EG_" + i + "," + CRLF + "    " + k + " AS DRC_EK_" + i; });
+    const conds = pairs.map(([a, b]) => "(DRC_EG_" + a + " = 0 AND DRC_EG_" + b + " = 1 AND DRC_EK_" + a + " IS NULL)");
+    return { sel: "," + CRLF + sel.join("," + CRLF), names, where: "NOT (" + CRLF + "    " + conds.join(CRLF + "    OR ") + CRLF + ")" };
+}
+
+// select = «SELECT ...» (sin FROM); rest = FROM ... GROUP BY. Devuelve la consulta, filtrada si hace falta.
+function dracoEmptyLevelWrap(select, rest, tuples) {
+    const p = dracoEmptyLevelParts(tuples);
+    if (!p) return select + rest;
+    return "SELECT * EXCEPT (" + p.names.join(", ") + ") FROM (" + CRLF + select + p.sel + rest + CRLF + ") DRC_EL" + CRLF + "WHERE " + p.where;
+}
+
+function dracoAxisTuples(relGrid, withSubtotals) {
+    if (ReportState.Rows.length === 0 && ReportState.Columns.length === 0) return [];
+    return withSubtotals ? configSetTuplesWithSubtotals(relGrid) : configSetTuples(relGrid);
 }
 
 /**
@@ -5753,10 +5773,10 @@ function buildDracoExcReportData(relGrid, measuresGrid, atributesGrid, withSubto
     const where = buildWhere(atributesGrid, relGrid);
 
     let sql = "WITH DRC_BASE AS (" + CRLF + CRLF;
-    sql += (withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid))
-        + (keyCols.length ? "," + CRLF + keyCols.join("," + CRLF) : "") + CRLF + CRLF;
-    sql += from + CRLF + CRLF + joins + CRLF + CRLF + where + CRLF + CRLF;
-    sql += (hasDims ? groupingSetTuplesToText(tuples) : "") + CRLF + CRLF + ")";
+    sql += dracoEmptyLevelWrap((withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid))
+        + (keyCols.length ? "," + CRLF + keyCols.join("," + CRLF) : ""), CRLF + CRLF
+        + from + CRLF + CRLF + joins + CRLF + CRLF + where + CRLF + CRLF
+        + (hasDims ? groupingSetTuplesToText(tuples) : ""), tuples) + CRLF + CRLF + ")";   // [Tablas Draco] ramas vacías
 
     const excMs = ReportState.Measures.filter(m => m.Exc);
     excMs.forEach((m, n) => {
@@ -5768,11 +5788,11 @@ function buildDracoExcReportData(relGrid, measuresGrid, atributesGrid, withSubto
             + "SELECT" + CRLF + (keyNames.length ? "    " + keyNames.join("," + CRLF + "    ") + "," + CRLF : "")
             + "    " + m.Exc.agg + "(DRC_V) AS DRC_V" + CRLF
             + "FROM (" + CRLF + CRLF
-            + "SELECT" + CRLF + (keyCols.length ? keyCols.join("," + CRLF) + "," + CRLF : "")
-            + "    " + dracoMeasureExpr(measuresGrid, m) + " AS DRC_V" + CRLF + CRLF
+            + dracoEmptyLevelWrap("SELECT" + CRLF + (keyCols.length ? keyCols.join("," + CRLF) + "," + CRLF : "")
+            + "    " + dracoMeasureExpr(measuresGrid, m) + " AS DRC_V", CRLF + CRLF
             + from + CRLF + CRLF + joins + ref.joins.join("") + CRLF + CRLF + where + CRLF + CRLF
-            + (hasDims ? groupingSetTuplesToText(sets) : "GROUP BY " + refExpr.join(", ")) + CRLF + CRLF
-            + ") DRC_X" + CRLF
+            + (hasDims ? groupingSetTuplesToText(sets) : "GROUP BY " + refExpr.join(", ")), hasDims ? sets : []) + CRLF + CRLF
+            + ") DRC_X" + CRLF   // [Tablas Draco] ramas vacías
             + (keyNames.length ? "GROUP BY " + keyNames.join(", ") + CRLF : "") + CRLF + ")";
     });
 
@@ -6148,12 +6168,12 @@ function buildSQLDynamic(relGrid, measuresGrid, atributesGrid, subtotalsOnTop) {
     DracoAllMembersCtx = dracoBeginAllMembers();
     if (DracoAllMembersCtx) DracoAllMembersCtx.atributesGrid = atributesGrid;
     sql += "WITH REPORT_DATA AS (" + CRLF + CRLF;
-    sql += (withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid)) + CRLF + CRLF;
-    sql += buildFrom(measuresGrid, null, relGrid) + CRLF + CRLF;
-    sql += buildJoins(relGrid) + CRLF + CRLF;
-    sql += buildWhere(atributesGrid, relGrid) + CRLF + CRLF;
-    sql += (withSubtotals ? buildConfigSetsWithSubtotals(relGrid) : buildConfigSets(relGrid)) + CRLF + CRLF;
-    sql += ")";
+    sql += dracoEmptyLevelWrap((withSubtotals ? buildSelectWithSubtotals(measuresGrid, relGrid) : buildSelect(measuresGrid, relGrid)),
+        CRLF + CRLF + buildFrom(measuresGrid, null, relGrid) + CRLF + CRLF
+        + buildJoins(relGrid) + CRLF + CRLF
+        + buildWhere(atributesGrid, relGrid) + CRLF + CRLF
+        + (withSubtotals ? buildConfigSetsWithSubtotals(relGrid) : buildConfigSets(relGrid)), dracoAxisTuples(relGrid, withSubtotals)) + CRLF + CRLF;
+    sql += ")";   // [Tablas Draco] ramas vacías
     }
     // Cálculos entre miembros (si el informe tiene): CTEs encadenadas y el
     // SELECT final lee de la última en vez de REPORT_DATA.
