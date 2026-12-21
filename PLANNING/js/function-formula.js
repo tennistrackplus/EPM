@@ -120,6 +120,9 @@ const FunctionFormula = {
     async compile(cube, text, values, types) {
         const up = (s) => String(s || "").toUpperCase();
         const dims = cube.dims || [];
+        // tipo de cada columna del cubo (INFORMATION_SCHEMA): fijos, NULL y columnas del SELECT se convierten a él
+        const colType = (c) => (cube.colTypes || {})[up(c)] || "";
+        const asType = (expr, c) => { const t = colType(c); return t ? `CAST(${expr} AS ${t})` : expr; };
         const dimOf = (n) => dims.find(d => up(d.colId) === up(n) || up(d.name) === up(n));
         const cuboSql = "(SELECT " + dims.map(d => d.colId).join(", ")
             + (dims.length ? ", " : "") + (cube.measures || []).map(m => `SUM(${m.name}) AS ${m.name}`).join(", ")
@@ -155,12 +158,12 @@ const FunctionFormula = {
             const valCol = col("VALOR") || col(meas.name);
             if (!valCol) throw this.fail(`Línea ${f.line}: el SELECT tiene que devolver la columna VALOR (o ${meas.name}).`);
             const dimExpr = dims.map(d => {
-                if (fixed[d.colId] !== undefined) return `${fixed[d.colId]} AS ${d.colId}`;
+                if (fixed[d.colId] !== undefined) return `${asType(fixed[d.colId], d.colId)} AS ${d.colId}`;
                 const c = col(d.colId) || col(d.name);
-                return c ? `s.\`${c}\` AS ${d.colId}` : `NULL AS ${d.colId}`;
+                return c ? `${asType("s.`" + c + "`", d.colId)} AS ${d.colId}` : `${asType("NULL", d.colId)} AS ${d.colId}`;
             });
             const n = dims.length;
-            const fixedWhere = Object.keys(fixed).map(c => `${c} = ${fixed[c]}`);
+            const fixedWhere = Object.keys(fixed).map(c => `${c} = ${asType(fixed[c], c)}`);
             const on = dims.map(d => `S.${d.colId} IS NOT DISTINCT FROM C.${d.colId}`).join(" AND ") || "TRUE";
             const grp = n ? " GROUP BY " + dims.map((d, i) => i + 1).join(", ") : "";
             stmts.push(

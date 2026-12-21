@@ -1377,8 +1377,15 @@ const Functions = {
     async buildFormulaSql(project, cube, config, values, screen) {
         const types = {};
         this.flatVars(screen || { blocks: [] }).forEach(v => { if (v && v.name) types[v.name] = v.type || ""; });
+        // tipos de las columnas de la tabla del cubo (para que fijos y NULL lleven el tipo de su columna)
+        const colTypes = {};
+        try {
+            const cols = await Provider.runQuery(`SELECT column_name, data_type FROM \`${Provider.projectId(BQ.getGcpProject())}.${Provider.ident(project.DATASET, "dataset")}.INFORMATION_SCHEMA.COLUMNS\`
+                WHERE table_name = '${Provider.esc(cube.table)}'`);
+            (cols || []).forEach(c => { colTypes[String(c.column_name).toUpperCase()] = String(c.data_type); });
+        } catch (e) { console.warn("Fórmula: no se pudieron leer los tipos de columna del cubo:", e); }
         const r = await FunctionFormula.compile(
-            { table: Provider.qualify(project.DATASET, cube.table), dims: cube.dims || [], measures: cube.measures || [] },
+            { table: Provider.qualify(project.DATASET, cube.table), dims: cube.dims || [], measures: cube.measures || [], colTypes },
             config.formula || "", values || {}, types);
         if (!r.sql && typeof UI !== "undefined" && UI.toast && document.getElementById("funcRunExecute")) UI.toast("Ningún SELECT de la fórmula devuelve filas: no hay nada que grabar.", "info");
         return r.sql;
