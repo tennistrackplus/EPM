@@ -24,7 +24,7 @@ const DracoTables = {
     MAX_NAME: 120,
     MAX_DESC: 500,
     MAX_ENGINES: 6,
-    ENGINE_URL: "tablas-draco/engine.html?v=20261221e",
+    ENGINE_URL: "tablas-draco/engine.html?v=20261221f",
 
     engines: new Map(),      // "proyecto:id" -> { frame, host, stamp, chain, lastUse }
     pending: {},             // precarga: "proyecto:id" -> { pr, at }
@@ -651,6 +651,7 @@ const DracoTables = {
             if (!o) return;
             const cell = {};
             ["v", "b", "i", "u", "al", "nf", "ind", "bg", "col", "fs"].forEach(p => { if (o[p] !== undefined && o[p] !== "" && o[p] !== 0) cell[p] = o[p]; });
+            if (o.ind === 0 && o.v !== undefined && o.v !== "") cell.ind = 0;   // sangría 0 escrita por el motor (raíz de una jerarquía): cuenta en visualIndent
             const bd = (b) => (b && (b.style === undefined || b.style !== "none")) ? (b.color || "#000000") : 0;
             const edges = { t: bd(o.bt), r: bd(o.br), b: bd(o.bb), l: bd(o.bl) };
             if (edges.t || edges.r || edges.b || edges.l) cell.bd = edges;
