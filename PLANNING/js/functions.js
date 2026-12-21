@@ -1347,7 +1347,8 @@ const Functions = {
 
             const runId = Provider.newId();
             this.lastRunId = runId;
-            const sqlEsc = sql.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+            // saltos de línea escapados: un literal '…' de BigQuery no puede llevarlos (la Fórmula es un script de varias líneas)
+            const sqlEsc = sql.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/\r/g, "\\r").replace(/\n/g, "\\n");
             const varsEsc = JSON.stringify(values).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 
             await Provider.runQuery(`
@@ -1395,7 +1396,8 @@ const Functions = {
                 SET ESTADO = 'OK', FECHA_FIN = CURRENT_TIMESTAMP()
                 WHERE RUN_ID = '${Provider.esc(runId)}'`);
         } catch (err) {
-            const msg = Provider.esc((err.message || "Error desconocido").slice(0, 900)).replace(/'/g, "\\'");
+            // Provider.esc ya escapa comillas; los saltos de línea no caben en un literal '…' de BigQuery
+            const msg = Provider.esc((err.message || "Error desconocido").slice(0, 900).replace(/\s*[\r\n]+\s*/g, " "));
             try {
                 await Provider.runQuery(`
                     UPDATE ${Provider.qualifyControl(this.RUN_TABLE)}

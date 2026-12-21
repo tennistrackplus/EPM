@@ -34,20 +34,16 @@ const FunctionFormula = {
             }
             return l;
         });
-        const out = [];
-        let cur = null;
-        clean.forEach((l, i) => {
-            const m = /^\s*\[([^\]]*)\]\s*=(.*)$/.exec(l);
-            if (m) {
-                if (cur) out.push(cur);
-                cur = { line: i + 1, lhs: m[1], select: m[2] };
-            } else if (cur) {
-                cur.select += "\n" + l;
-            } else if (l.trim()) {
-                throw this.fail(`Línea ${i + 1}: cada fórmula empieza por [MEDIDA, DIMENSIÓN=valor, …] = SELECT …`);
-            }
-        });
-        if (cur) out.push(cur);
+        // cada fórmula empieza en una línea por «[»; la parte entre corchetes puede ocupar varias líneas
+        const full = clean.join("\n"), out = [];
+        const re = /(^|\n)[ \t]*\[([^\]]*)\][ \t]*=/g;
+        const starts = [];
+        let m;
+        while ((m = re.exec(full))) starts.push({ at: m.index + m[1].length, end: re.lastIndex, lhs: m[2] });
+        const lineAt = (i) => full.slice(0, i).split("\n").length;
+        const before = full.slice(0, starts.length ? starts[0].at : full.length);
+        if (before.trim()) throw this.fail(`Línea ${lineAt(full.indexOf(before.trim()))}: cada fórmula empieza por [MEDIDA, DIMENSIÓN=valor, …] = SELECT …`);
+        starts.forEach((st, i) => out.push({ line: lineAt(st.at), lhs: st.lhs.replace(/\s+/g, " "), select: full.slice(st.end, i + 1 < starts.length ? starts[i + 1].at : full.length) }));
         if (!out.length) throw this.fail("La fórmula está vacía. Escribe, por ejemplo: [MEDIDA, ESCENARIO=REAL] = SELECT … AS VALOR FROM …");
         return out.map(s => {
             const parts = s.lhs.split(",").map(x => x.trim()).filter(Boolean);
