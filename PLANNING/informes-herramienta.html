@@ -2873,10 +2873,23 @@ function fnRunAct(a){
   Object.keys(a.vars||{}).forEach(function(n){ var m=a.vars[n]||{};
     if(m.from==='df'){ var f=DFS.filter(function(x){ return x.id===m.id; })[0], v=f?dfVal(f):null; values[n]=(v==null)?'':v; }
     else values[n]=m.v==null?'':m.v; });
-  return dcall('fn.run',{ref:a.ref,values:values},30*60000).then(function(r){
+  var run=dcall('fn.run',{ref:a.ref,values:values},30*60000);
+  fnFollow(a.ref,run);
+  return run.then(function(r){
     if(r&&r.saved){ tuToast('\u2714 '+(a.refName||'Funci\u00F3n')+' ejecutada','ok'); dataReload(); }
     else tuToast((a.refName||'La funci\u00F3n')+': no hay nada que grabar.','info');
   });
+}
+/* Mientras la acci\u00F3n \u00ABEjecutar funci\u00F3n\u00BB est\u00E1 en marcha, los bloques \u00ABFunci\u00F3n de Planning\u00BB de esa misma funci\u00F3n
+   consultan su estado cada 3 s (como cuando la lanzan ellos) y una vez m\u00E1s al terminar. El aviso y la recarga
+   de los datos los hace la acci\u00F3n. */
+function fnFollow(ref,run){
+  var on=true, timer=null;
+  var tick=function(){ Object.keys(FLS).forEach(function(id){ var st=FLS[id]; if(st&&st.fn&&st.ref===ref&&st.status==='ready'&&!st.wait) flPoll(id,true); }); };
+  var loop=function(){ if(!on) return; tick(); timer=setTimeout(loop,3000); };
+  timer=setTimeout(loop,800);
+  var end=function(){ on=false; clearTimeout(timer); tick(); };
+  run.then(end,end);
 }
 /* Acci\u00F3n JS: la siguiente acci\u00F3n espera a que termine TODO lo que el c\u00F3digo deja programado con setTimeout
    (tambi\u00E9n los setTimeout que se programen dentro de otro) y, si devuelve una promesa, a que se resuelva. As\u00ED

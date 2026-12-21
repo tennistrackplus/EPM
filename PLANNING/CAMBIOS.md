@@ -13,6 +13,9 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - **Contraer y expandir en tablas con un eje fijo (modo híbrido):** las filas de la jerarquía se pintan como lista con sangría, sin ▾/▸ para plegar nodos.
 - **Minigráfico de KPIs: una sola consulta.** Las tendencias se piden con una consulta por KPI, una detrás de otra; juntarlas como los valores (una consulta, una columna por KPI, agrupada por periodo).
 
+## Monitor de la función al lanzarla desde un botón
+- Con la acción «Ejecutar función» en un botón o una tarjeta, los bloques «Función de Planning» de esa misma función que haya en la página siguen la ejecución en su monitor (consultan el estado cada 3 s y una vez más al terminar). Uso típico: botón «Conciliar» que abre el popup con el monitor y lanza la función.
+
 ## Add-in alineado con el motor de Tablas Draco
 - `ADDIN/src/js/commands.js` y `reportStore.js` llevan ya los cambios hechos en `PLANNING/tablas-draco`: ramas vacías y ramas que se acaban (modo dinámico e híbrido), icono ▾ y profundidad hasta el último nivel con valor, textos por nivel en jerarquías, columnas con el mismo nombre en híbridos, formato de líneas calculadas y el código que acompaña a un texto (`dracoWithIdPartner`). `tools/sync-addin.py` genera ahora exactamente los mismos `commands.js` y `reportStore.js` que hay en Planning.
 - Snowflake: la consulta de ramas vacías usa `SELECT * EXCLUDE (…)` (en BigQuery y Databricks, `EXCEPT`).
