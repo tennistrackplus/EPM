@@ -3811,17 +3811,37 @@ async function buildSQLHybrid(context, editReportGrid, relGrid, measuresGrid, at
     const TRUE_EXPR = "TRUE";
 
     // --- BASE: atributos estáticos (de las condiciones) + dinámicos + medidas
+    // Columnas de las condiciones de las líneas con el MISMO nombre (sin distinguir mayúsculas) que otra columna de BASE
+    // (p. ej. BIC_ZCEPGN.NIVEL_1 en las líneas y la jerarquía de SOCIEDAD_REP, con su nivel_1, en el eje dinámico):
+    // BigQuery da «Column name … is ambiguous». Se les da un nombre propio ATRIBUTO_DIMENSION, que es el que usan las
+    // condiciones de TAGGED. Sin repetidos, el SQL es exactamente el de siempre.
+    const condName = new Map();    // "DIM|ATTR" -> nombre de la columna en BASE
+    {
+        const used = new Set(dynCols.map(a => String(a.attr).toUpperCase()));
+        lines.forEach(l => l.defs.forEach(d => {
+            const key = (d.Dimension + "|" + d.AttributeName).toUpperCase();
+            if (condName.has(key)) return;
+            const isDyn = dynCols.some(a => (a.dim + "|" + a.attr).toUpperCase() === key);
+            let name = String(d.AttributeName);
+            if (!isDyn && used.has(name.toUpperCase())) name = (d.AttributeName + "_" + d.Dimension).replace(/[^A-Za-z0-9_]/g, "_");
+            used.add(name.toUpperCase());
+            condName.set(key, name);
+        }));
+    }
     const selectCols = new Map();
     const addCol = (dim, attr) => {
         const key = (dim + "|" + attr).toUpperCase();
-        if (!selectCols.has(key)) selectCols.set(key, { sel: dracoColSel(relGrid, dim, attr), grp: dracoCol(relGrid, dim, attr) });
+        if (selectCols.has(key)) return;
+        const own = condName.get(key);
+        const sel = own && own !== String(attr) ? dracoCol(relGrid, dim, attr) + " AS " + own : dracoColSel(relGrid, dim, attr);
+        selectCols.set(key, { sel, grp: dracoCol(relGrid, dim, attr) });
     };
     lines.forEach(l => l.defs.forEach(d => addCol(d.Dimension, d.AttributeName)));
     dynCols.forEach(a => addCol(a.dim, a.attr));
     const dynNames = dynCols.map(a => a.attr);
 
     const lineCond = (l) => l.defs.length
-        ? l.defs.map(d => d.AttributeName + "=" + sqlValue(atributesGrid, d.Dimension, d.AttributeName, d.Value)).join(" AND ")
+        ? l.defs.map(d => (condName.get((d.Dimension + "|" + d.AttributeName).toUpperCase()) || d.AttributeName) + "=" + sqlValue(atributesGrid, d.Dimension, d.AttributeName, d.Value)).join(" AND ")
         : TRUE_EXPR;
     const prune = [];
     if (!lines.some(l => l.defs.length === 0)) {
