@@ -138,7 +138,7 @@ const GeneradorApp = {
         if (this.pendingInformeId) { qs.set("informe_id", this.pendingInformeId); this.pendingInformeId = null; }
         document.getElementById("toolEmpty").hidden = true;
         frame.hidden = false;
-        qs.set("v", "20261221d");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
+        qs.set("v", "20261221f");   // cambia en cada versión para que el navegador no use una herramienta antigua en caché
         frame.src = "informes-herramienta.html?" + qs.toString();
     },
 
@@ -182,6 +182,8 @@ const GeneradorApp = {
             const op = pl && pl.op;
             reply(true, (typeof op === "string" && op.indexOf("fl.") === 0)
                 ? await InformesFlujos.handle(this.currentProject, op, pl.payload)            // Flujos de carga
+                : (typeof op === "string" && op.indexOf("fn.") === 0)
+                ? await InformesFunciones.handle(this.currentProject, op, pl.payload)         // Funciones (acción «Ejecutar función»)
                 : (typeof op === "string" && op.indexOf("dt.") === 0)
                 ? await DracoTables.handle(this.currentProject, op, pl.payload)               // Tablas Draco (vista previa)
                 : await InformesDatos.handle(this.currentProject, op, pl && pl.payload));
@@ -223,6 +225,9 @@ const GeneradorApp = {
                 return { id: p.id };
             case "fl.list":
                 return InformesFlujos.handle(this.currentProject, op, p);     // el editor elige un flujo de carga
+            case "fn.list":
+            case "fn.describe":
+                return InformesFunciones.handle(this.currentProject, op, p);  // el editor de acciones elige una función
             case "sm.list":
             case "sm.get":
             case "sm.save":

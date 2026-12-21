@@ -1494,9 +1494,9 @@ function tableCard(b,bid){
    ejecuta con la sesión del usuario. Estado fuera del DOM (TUS) para que no se
    pierda lo editado si el motor repinta el bloque (p. ej. al cambiar de pestaña). */
 var TUS={}, TUB={}, HOSTON=false, DC={n:0,p:{}};
-function dcall(op,payload){
+function dcall(op,payload,ms){
   return new Promise(function(res,rej){
-    var id='d'+(++DC.n), t=setTimeout(function(){ delete DC.p[id]; var e=new Error('Draco no responde. Recarga el informe.'); e.code='TIMEOUT'; rej(e); },120000);
+    var id='d'+(++DC.n), t=setTimeout(function(){ delete DC.p[id]; var e=new Error('Draco no responde. Recarga el informe.'); e.code='TIMEOUT'; rej(e); },ms||120000);
     DC.p[id]={res:res,rej:rej,t:t};
     try{ parent.postMessage({dp:'draco',id:id,op:op,payload:payload||{}},'*'); }catch(e){ clearTimeout(t); delete DC.p[id]; rej(e); }
   });
@@ -2858,6 +2858,20 @@ function btnAct(a){
   if(a.t==='popup'){ if(a.op==='close') ppClose(a.target||undefined); else ppOpen(a.target); return; }
   if(a.t==='js') return btnJs(String(a.code||''));
   if(a.t==='filter'){ actFilter(a); return; }
+  if(a.t==='func') return fnRunAct(a);
+}
+/* Acci\u00F3n «Ejecutar funci\u00F3n de Planning»: los valores de sus variables salen de filtros de la barra o son fijos;
+   Draco la ejecuta (mismo SQL que Funciones \u25B8 Ejecutar) y, si ha grabado, se vuelven a leer tablas, gr\u00E1ficos y KPIs. */
+function fnRunAct(a){
+  if(!a.ref) return Promise.reject(new Error('La acci\u00F3n no tiene funci\u00F3n elegida.'));
+  var values={};
+  Object.keys(a.vars||{}).forEach(function(n){ var m=a.vars[n]||{};
+    if(m.from==='df'){ var f=DFS.filter(function(x){ return x.id===m.id; })[0], v=f?dfVal(f):null; values[n]=(v==null)?'':v; }
+    else values[n]=m.v==null?'':m.v; });
+  return dcall('fn.run',{ref:a.ref,values:values},30*60000).then(function(r){
+    if(r&&r.saved){ tuToast('\u2714 '+(a.refName||'Funci\u00F3n')+' ejecutada','ok'); dataReload(); }
+    else tuToast((a.refName||'La funci\u00F3n')+': no hay nada que grabar.','info');
+  });
 }
 /* Acci\u00F3n JS: la siguiente acci\u00F3n espera a que termine TODO lo que el c\u00F3digo deja programado con setTimeout
    (tambi\u00E9n los setTimeout que se programen dentro de otro) y, si devuelve una promesa, a que se resuelva. As\u00ED
@@ -7663,7 +7677,7 @@ IC['popup']='<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 8h18M1
 IC['buttons']='<rect x="2.5" y="8" width="8" height="8" rx="2"/><rect x="13.5" y="8" width="8" height="8" rx="2"/>';
 (function(){ var g=PAL.filter(function(x){ return x.g==='Acciones'; })[0];
   if(g) g.items.push({id:'buttons',l:'Grupo de botones',i:'buttons',t:'Botones dentro de una secci\u00F3n que ejecutan acciones: mostrar/ocultar objetos, indicador de ocupado o c\u00F3digo JS.'}); })();
-var BT_TYPES=[['busy','Indicador de ocupado'],['prop','Cambiar propiedad'],['popup','Abrir / cerrar popup o barra lateral'],['filter','Filtrar Tablas y KPIs Draco'],['js','Ejecutar JS']];
+var BT_TYPES=[['busy','Indicador de ocupado'],['prop','Cambiar propiedad'],['popup','Abrir / cerrar popup o barra lateral'],['filter','Filtrar Tablas y KPIs Draco'],['func','Ejecutar funci\u00F3n de Planning'],['js','Ejecutar JS']];
 function btPopups(){ return ((currentSpec&&currentSpec.sections)||[]).filter(function(s){ return s&&s.popup; }).map(function(s){ return [s.id,(s.title||s.id)+(s.drawer?' (barra lateral)':'')]; }); }
 function btSel(){ var r=edResolve(edSel); return (r&&r.kind==='block'&&r.obj&&r.obj.type==='buttons')?r.obj:null; }
 function btNewId(){ return 'b'+Date.now().toString(36)+Math.random().toString(36).slice(2,5); }
@@ -7732,6 +7746,7 @@ function btSum(a){
   if(a.t==='busy') return (a.show===false?'Ocultar':'Mostrar')+' ocupado'+(a.title&&a.show!==false?': \u00AB'+a.title+'\u00BB':'');
   if(a.t==='js') return 'JS: '+(String(a.code||'').replace(/\s+/g,' ').trim().slice(0,40)||'(vac\u00EDo)');
   if(a.t==='prop'){ var o=a.target?btTargetName(a.target):'(sin objeto)'; return (a.value===false?'Ocultar':'Mostrar')+' \u00B7 '+o; }
+  if(a.t==='func') return a.ref?('\u00AB'+(a.refName||a.ref)+'\u00BB \u00B7 '+Object.keys(a.vars||{}).length+' variable(s)'):'(elige la funci\u00F3n)';
   if(a.t==='filter') return (a.attr?a.attr+' = '+(a.value===''||a.value==null?'Todos (quita el filtro)':a.value):'(elige el campo)')+' \u00B7 '+((a.objs||[]).length)+' objeto(s)';
   if(a.t==='popup'){ var pn=(btPopups().filter(function(x){ return x[0]===a.target; })[0]||[])[1]; return a.op==='close'?'Cerrar '+(pn?'\u00AB'+pn+'\u00BB':'el popup abierto'):'Abrir '+(pn?'\u00AB'+pn+'\u00BB':'(elige el popup)'); }
   return a.t;
@@ -7759,6 +7774,7 @@ function btPaint(){
     else if(cur.t==='js') right='<label>C\u00F3digo JavaScript<textarea data-bx-f="code" spellcheck="false" placeholder="setTimeout(() => { console.log(\'Han pasado 2 segundos\'); }, 2000);">'+esc(cur.code||'')+'</textarea></label>'
       +'<p class="hint">La siguiente acci\u00F3n espera a que termine: tambi\u00E9n lo programado con <code>setTimeout</code> (p. ej. <code>setTimeout(() =&gt; { \u2026 }, 2000);</code> hace esperar 2 segundos) y, si devuelve una promesa, a que se resuelva. Recibe <code>page</code>: <code>page.show(id)</code>, <code>page.hide(id)</code>, <code>page.busy(texto)</code>, <code>page.idle()</code>, <code>page.toast(texto)</code>, <code>page.refresh()</code>.</p>';
     else if(cur.t==='filter') right='<div id="bxFilt"><p class="hint">Cargando\u2026</p></div>';
+    else if(cur.t==='func') right='<div id="bxFn"><p class="hint">Cargando\u2026</p></div>';
     else if(cur.t==='popup'){ var PL=btPopups();
       right='<label>Acci\u00F3n<select data-bx-f="op">'+opt('open','Abrir el popup',cur.op!=='close')+opt('close','Cerrar el popup',cur.op==='close')+'</select></label>'
         +'<label>Popup<select data-bx-f="target">'+opt('',cur.op==='close'?'El que est\u00E9 abierto':'\u2014 elige un popup \u2014',!cur.target)+PL.map(function(x){ return opt(x[0],x[1],x[0]===cur.target); }).join('')+'</select></label>'
@@ -7777,7 +7793,46 @@ function btPaint(){
     +'<p class="hint">Se ejecutan de arriba abajo. Arrastra para cambiar el orden.</p></div><div class="br">'+right+'</div></div>'
     +'<div class="bf"><button type="button" class="pri" data-bx-close>Cerrar</button></div></div>';
   if(cur&&cur.t==='filter') bxfLoad(cur);
+  if(cur&&cur.t==='func') bxnLoad(cur);
 }
+/* ---- Acci\u00F3n «Ejecutar funci\u00F3n de Planning»: qu\u00E9 funci\u00F3n y de d\u00F3nde sale cada variable de su pantalla ---- */
+var BXN={list:null,desc:{}};
+function bxnLoad(a){
+  var el=$('bxFn'); if(!el) return;
+  if(!HOSTED){ el.innerHTML='<p class="hint">Esta acci\u00F3n se configura dentro de Draco Planning.</p>'; return; }
+  var cur=a, still=function(){ return BTX&&btItem()&&btItem().actions[BTX.sel]===cur&&$('bxFn'); };
+  var pL=BXN.list?Promise.resolve(BXN.list):dtCall('fn.list').then(function(l){ BXN.list=l||[]; return BXN.list; });
+  var pD=a.ref?(BXN.desc[a.ref]?Promise.resolve(BXN.desc[a.ref]):dtCall('fn.describe',{ref:a.ref}).then(function(d){ BXN.desc[a.ref]=d; return d; })):Promise.resolve(null);
+  Promise.all([pL,pD]).then(function(r){ if(still()) bxnPaint(cur,r[0],r[1]); },function(e){ if(still()) $('bxFn').innerHTML='<p class="hint">No se ha podido leer: '+esc((e&&e.message)||e)+'</p>'; });
+}
+function bxnPaint(a,list,desc){
+  var el=$('bxFn'); if(!el) return;
+  var opt=function(v,l,sel){ return '<option value="'+esc(v)+'"'+(sel?' selected':'')+'>'+esc(l)+'</option>'; };
+  var h='<label>Funci\u00F3n<select data-bxn="ref">'+opt('','\u2014 elige una funci\u00F3n \u2014',!a.ref)+(list||[]).map(function(f){ return opt(f.id,f.name+' ('+f.type+')',f.id===a.ref); }).join('')
+    +(a.ref&&!(list||[]).some(function(f){ return f.id===a.ref; })?opt(a.ref,(a.refName||a.ref)+' (ya no existe)',true):'')+'</select></label>';
+  if(!(list||[]).length) h+='<p class="hint">Este proyecto todav\u00EDa no tiene funciones. Cr\u00E9alas en Draco \u25B8 Funciones.</p>';
+  if(desc){
+    var F=((currentSpec&&currentSpec.dracoFilters)||[]).filter(function(f){ return f.type!=='axis'; });
+    h+=(desc.vars||[]).length?'<div><b style="font-size:12.5px;color:#475569">Variables de la funci\u00F3n</b><p class="hint" style="margin:4px 0 6px">De d\u00F3nde sale cada valor al pulsar: un filtro de la barra (lo que est\u00E9 elegido) o un valor fijo.</p></div>'
+      +(desc.vars||[]).map(function(v){ var m=(a.vars||{})[v.name]||{}, src=m.from==='df'?'df:'+m.id:(m.v!=null?'v':'');
+        return '<label>'+esc(v.label||v.name)+' <span class="hint">@'+esc(v.name)+(v.multi?' \u00B7 varios valores':'')+'</span><select data-bxn-src="'+esc(v.name)+'">'+opt('','Vac\u00EDo',!src)
+          +F.map(function(f){ return opt('df:'+f.id,'Filtro de la barra: '+(f.label||f.attr||f.id),src==='df:'+f.id); }).join('')+opt('v','Valor fijo',src==='v')+'</select>'
+          +(src==='v'?'<input data-bxn-v="'+esc(v.name)+'" value="'+esc(m.v||'')+'" placeholder="Valor">':'')+'</label>'; }).join('')
+      :'<p class="hint">Esta funci\u00F3n no tiene variables.</p>';
+    h+='<p class="hint">Se ejecuta con la sesi\u00F3n de quien pulsa (sus permisos de BigQuery). Al terminar se vuelven a leer las tablas, gr\u00E1ficos y KPIs de la p\u00E1gina.</p>';
+  }
+  el.innerHTML=h;
+}
+document.addEventListener('change',function(e){
+  var t=e.target; if(!t||!t.closest||!t.closest('#bxFn')) return;
+  var it=btItem(); if(!it||BTX.sel<0) return; var a=it.actions[BTX.sel]; if(!a||a.t!=='func') return;
+  var n;
+  if(t.getAttribute('data-bxn')==='ref'){ a.ref=t.value; var f=(BXN.list||[]).filter(function(x){ return x.id===t.value; })[0]; a.refName=f?f.name:''; a.vars={}; }
+  else if((n=t.getAttribute('data-bxn-src'))!==null){ a.vars=a.vars||{}; var v=t.value; if(!v) delete a.vars[n]; else if(v==='v') a.vars[n]={v:''}; else a.vars[n]={from:'df',id:v.slice(3)}; }
+  else if((n=t.getAttribute('data-bxn-v'))!==null){ a.vars=a.vars||{}; a.vars[n]={v:t.value}; }
+  else return;
+  e.stopPropagation(); btSave(); clearTimeout(BTX.rt); BTX.rt=setTimeout(function(){ if(BTX) btPaint(); },0);
+},true);
 /* ---- Acci\u00F3n «Filtrar Tablas y KPIs Draco»: cubo, campo, valor y a qu\u00E9 objetos se aplica (como un filtro de la barra) ---- */
 function bxfLoad(a){
   var el=$('bxFilt'); if(!el) return;
@@ -7823,7 +7878,7 @@ function btWire(m){
     var t=e.target.closest('[data-bx-add],[data-bx-del],[data-bx-close],li[data-k]'); if(!t) return;
     var it=btItem(); if(!it) return;
     if(t.hasAttribute('data-bx-close')) return btClose();
-    if(t.hasAttribute('data-bx-add')){ var ty=t.getAttribute('data-bx-add'); it.actions.push(ty==='busy'?{t:'busy',title:'Procesando\u2026',show:true}:(ty==='js'?{t:'js',code:''}:(ty==='popup'?{t:'popup',op:'open',target:(btPopups()[0]||[])[0]||''}:(ty==='filter'?{t:'filter',cube:'',dim:'',attr:'',value:'',objs:[]}:{t:'prop',prop:'visible',value:true,target:null})))); BTX.sel=it.actions.length-1; btSave(); return btPaint(); }
+    if(t.hasAttribute('data-bx-add')){ var ty=t.getAttribute('data-bx-add'); it.actions.push(ty==='busy'?{t:'busy',title:'Procesando\u2026',show:true}:(ty==='js'?{t:'js',code:''}:(ty==='popup'?{t:'popup',op:'open',target:(btPopups()[0]||[])[0]||''}:(ty==='filter'?{t:'filter',cube:'',dim:'',attr:'',value:'',objs:[]}:(ty==='func'?{t:'func',ref:'',refName:'',vars:{}}:{t:'prop',prop:'visible',value:true,target:null}))))); BTX.sel=it.actions.length-1; btSave(); return btPaint(); }
     if(t.hasAttribute('data-bx-del')){ e.stopPropagation(); var k=+t.getAttribute('data-bx-del'); it.actions.splice(k,1); BTX.sel=Math.min(BTX.sel,it.actions.length-1); btSave(); return btPaint(); }
     BTX.sel=+t.getAttribute('data-k'); btPaint();
   });

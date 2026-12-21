@@ -312,7 +312,7 @@ const VisorApp = {
         const frame = document.getElementById("viewerFrame");
         if (this.viewerReady) return this.viewerReady;
         this.viewerReady = new Promise((resolve) => { this._resolveReady = resolve; });
-        frame.src = "informes-herramienta.html?mode=viewer&v=20261221d";   // la versión evita una herramienta antigua en caché
+        frame.src = "informes-herramienta.html?mode=viewer&v=20261221f";   // la versión evita una herramienta antigua en caché
         return this.viewerReady;
     },
 
@@ -379,6 +379,8 @@ const VisorApp = {
             const op = pl && pl.op;
             reply(true, (typeof op === "string" && op.indexOf("fl.") === 0)
                 ? await InformesFlujos.handle(this.currentProject, op, pl.payload)            // Flujos de carga
+                : (typeof op === "string" && op.indexOf("fn.") === 0)
+                ? await InformesFunciones.handle(this.currentProject, op, pl.payload)         // Funciones (acción «Ejecutar función»)
                 : (typeof op === "string" && op.indexOf("dt.") === 0)
                 ? await DracoTables.handle(this.currentProject, op, pl.payload)               // Tablas Draco
                 : await InformesDatos.handle(this.currentProject, op, pl && pl.payload));
