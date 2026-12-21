@@ -117,7 +117,8 @@ const FunctionFormula = {
      * Es asíncrona: consulta una fila de cada SELECT para saber qué columnas devuelve.
      * Devuelve { sql, skipped: [líneas sin filas] } o sql null si ninguna línea devuelve nada.
      */
-    async compile(cube, text, values, types) {
+    async compile(cube, text, values, types, opts) {
+        const additive = !!(opts && opts.additive);   // «Solo insertar»: se graba VALOR tal cual (se suma a lo que haya)
         const up = (s) => String(s || "").toUpperCase();
         const dims = cube.dims || [];
         // tipo de cada columna del cubo (INFORMATION_SCHEMA): fijos, NULL y columnas del SELECT se convierten a él
@@ -166,6 +167,14 @@ const FunctionFormula = {
             const fixedWhere = Object.keys(fixed).map(c => `${c} = ${asType(fixed[c], c)}`);
             const on = dims.map(d => `S.${d.colId} IS NOT DISTINCT FROM C.${d.colId}`).join(" AND ") || "TRUE";
             const grp = n ? " GROUP BY " + dims.map((d, i) => i + 1).join(", ") : "";
+            if (additive) {
+                stmts.push(
+                    `-- línea ${f.line}: ${meas.name} (solo insertar)\n`
+                    + `INSERT INTO ${cube.table} (${dims.map(d => d.colId).concat([meas.name]).join(", ")})\n`
+                    + `SELECT ${dimExpr.concat([`CAST(SUM(s.\`${valCol}\`) AS ${this.sqlType(meas.type)})`]).join(", ")}\n  FROM (\n${sel}\n  ) s${grp}\n`
+                    + `HAVING SUM(s.\`${valCol}\`) IS NOT NULL AND SUM(s.\`${valCol}\`) != 0`);
+                continue;
+            }
             stmts.push(
                 `-- línea ${f.line}: ${meas.name}\n`
                 + `INSERT INTO ${cube.table} (${dims.map(d => d.colId).concat([meas.name]).join(", ")})\n`
