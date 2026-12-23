@@ -13,6 +13,9 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - **Contraer y expandir en tablas con un eje fijo (modo híbrido):** las filas de la jerarquía se pintan como lista con sangría, sin ▾/▸ para plegar nodos.
 - **Minigráfico de KPIs: una sola consulta.** Las tendencias se piden con una consulta por KPI, una detrás de otra; juntarlas como los valores (una consulta, una columna por KPI, agrupada por periodo).
 
+## Informes vinculados en Tablas Draco (vuelven a pintarse)
+- El vinculado no salía: desde que el motor se regeneró del add-in (#30), para saber dónde está pintado el principal solo cuenta los nombres definidos de tipo «Range», y el `host-bridge` de Planning no daba el tipo en `names.getItemOrNullObject`. Ahora lo da (también en `tools/templates/host-bridge.js`).
+
 ## KPIs calculados: SI, comparaciones y ABS
 - La fórmula de un KPI calculado admite `SI(condición; sí; no)` (o `IF`), las comparaciones `= <> < > <= >=` (1 si se cumple, 0 si no) y `ABS(x)`. Los argumentos van separados por `;` y los decimales pueden llevar coma (`0,5`).
 - Ejemplo: escenarios sin diferencia = `SI(ABS(CONC_DIF_TOTAL) < 0,5; 1; 0) + SI(ABS(CONC_DIF_ORG) < 0,5; 1; 0) + …`. Si algún KPI de la fórmula no tiene valor, el calculado sale vacío.
