@@ -839,9 +839,7 @@
                 load() { return this; },
                 name,
                 isNullObject: !stored,
-                // type "Range" como en getItem: los informes vinculados (dracoPaintedRanges) descartan los nombres
-                // que no lo son y, sin él, no encontraban dónde está pintado el principal (el vinculado no salía)
-                type: stored ? "Range" : undefined,
+                type: stored ? "Range" : undefined,   // como getItem: el add-in descarta los nombres que no son "Range" (p. ej. al colocar un vinculado)
                 getRange: () => stored ? makeRange(stored.r1, stored.c1, stored.r2, stored.c2, stored.sheet) : null,
                 getRangeOrNullObject: () => stored ? makeRange(stored.r1, stored.c1, stored.r2, stored.c2, stored.sheet)
                     : { isNullObject: true, load() { return this; } },

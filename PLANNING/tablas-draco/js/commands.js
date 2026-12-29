@@ -13490,10 +13490,21 @@ async function loadDracoPlanningCrossContextDynamic(context, reportId) {
     const editReportGrid = await getEditReportGrid(context, reportId);
     loadReportDefinition(editReportGrid, reportId); // rellena ReportState (incluye Filters)
 
-    const fieldLevelsRows = buildAxisFieldLevelsTable(editReportGrid, "rows");
-    const fieldLevelsCols = buildAxisFieldLevelsTable(editReportGrid, "columns");
+    let fieldLevelsRows = buildAxisFieldLevelsTable(editReportGrid, "rows");
+    let fieldLevelsCols = buildAxisFieldLevelsTable(editReportGrid, "columns");
 
     const names = dracoRangeNames(reportId);
+    // Informe VINCULADO: el eje que comparte con su principal (filas o columnas) solo se pinta en el principal (ver
+    // dracoPaintLinkedChain); su cruce se lee de allí: mismo rango, mismos campos y la caché de valores del principal.
+    // Sin esto, al planificar en el vinculado faltaban las dimensiones de ese eje («Faltan dimensiones obligatorias»).
+    let rowsCacheId = reportId, colsCacheId = reportId;
+    const link = dracoLinkOf(reportId);
+    if (link && link.mainId !== undefined && link.mainId !== null) {
+        const mainGrid = await getEditReportGrid(context, link.mainId);
+        loadReportDefinition(editReportGrid, reportId);   // ReportState vuelve a ser el del vinculado
+        if (link.axis === "rows") { names.rows = dracoRangeNames(link.mainId).rows; fieldLevelsRows = buildAxisFieldLevelsTable(mainGrid, "rows"); rowsCacheId = link.mainId; }
+        else { names.cols = dracoRangeNames(link.mainId).cols; fieldLevelsCols = buildAxisFieldLevelsTable(mainGrid, "columns"); colsCacheId = link.mainId; }
+    }
 
     const rowsNameObj = context.workbook.names.getItemOrNullObject(names.rows);
     const rowsRange = rowsNameObj.getRangeOrNullObject();
@@ -13527,7 +13538,7 @@ async function loadDracoPlanningCrossContextDynamic(context, reportId) {
         .map(f => `${f.Dimension}=${summarizeDracoFilterValue(f.Value)}`)
         .join(", ");
 
-    return { reportId, rowsRange, rowsIndent, fieldLevelsRows, colsRange, colsIndent, fieldLevelsCols, measureLabel, filtersText };
+    return { reportId, rowsRange, rowsIndent, fieldLevelsRows, colsRange, colsIndent, fieldLevelsCols, measureLabel, filtersText, rowsCacheId, colsCacheId };
 }
 
 const DRACO_GLYPH_PREFIX = /^[▸▾]\s+/;
@@ -13577,7 +13588,11 @@ function excelSerialToISODate(serial) {
 function dracoPlanningCrossItemsForCellDynamic(ctx, cellAddr, atributesGrid) {
     const { row, col } = parseAddress(cellAddr); // 1-based
     const items = [];
-    const cache = ctx.reportId !== undefined ? DracoAxisCrossValues.get(ctx.reportId) : null;
+    // caché de valores de cada eje: la del propio informe o, en un vinculado, la del principal para el eje compartido
+    const cacheOf = (id) => (id !== undefined && id !== null) ? DracoAxisCrossValues.get(id) : null;
+    const rowsCache = cacheOf(ctx.rowsCacheId !== undefined ? ctx.rowsCacheId : ctx.reportId);
+    const colsCache = cacheOf(ctx.colsCacheId !== undefined ? ctx.colsCacheId : ctx.reportId);
+    let cache = rowsCache;
 
     const resolveValue = (cacheKey, dim, currentValue, text) => {
         const cached = cache ? cache.get(cacheKey) : null;
@@ -13612,6 +13627,7 @@ function dracoPlanningCrossItemsForCellDynamic(ctx, cellAddr, atributesGrid) {
 
     // Cruce de COLUMNA: mismo COL absoluto, recorriendo las filas del
     // rango Draco_XXX_Cols.
+    cache = colsCache;
     if (ctx.colsRange && !ctx.colsRange.isNullObject) {
         const cr = ctx.colsRange;
         const localCol = (col - 1) - cr.columnIndex;
