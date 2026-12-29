@@ -9030,7 +9030,9 @@ async function buildDracoPlanningReportContext(context, reportId, atributesGrid)
     const dimensionsBehaviorForMeasure = (zoneId, measureName) => {
         if (zoneId && measureName) {
             const opts = fieldOptions[`${zoneId}|MEASURE|${measureName}`];
-            if (opts && opts.dimensionsBehaviorCustom && opts.dimensionsBehavior) return opts.dimensionsBehavior;
+            // «Personalizado» sin ninguna dimensión configurada grabaría el dato sin dimensiones (no se vuelve a leer):
+            // se usa el criterio del informe.
+            if (opts && opts.dimensionsBehaviorCustom && opts.dimensionsBehavior && Object.keys(opts.dimensionsBehavior).length) return opts.dimensionsBehavior;
         }
         return reportLevelBehavior;
     };
