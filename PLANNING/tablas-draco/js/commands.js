@@ -3925,36 +3925,11 @@ async function buildSQLHybrid(context, editReportGrid, relGrid, measuresGrid, at
             + lineIds + " AS LINE_IDS" + CRLF
             + "    FROM BASE" + CRLF + ")," + CRLF + CRLF;
         excSrc = { lineRef: "LINE_ID", colRef: n => n, mRef: a => a, from: lineFrom };
-        // [Tablas Draco] Ramas que se acaban (p. ej. G99 colgada de «Grupo Telefónica» con los niveles siguientes vacíos):
-        // en los conjuntos más profundos su fila tiene la misma clave que el nodo (nodo + NULL) y lo pisaba al pintar
-        // (el nodo salía con el valor de G99 solo). Se descarta, en cada conjunto, la fila cuyo nivel más profundo viene
-        // vacío en los datos (ya está sumada en su nodo). Igual que dracoEmptyLevelWrap en el modo Dinámico.
-        const elConds = [], elKeys = [];
-        hierFields.forEach(h => {
-            const lv = h.levels.map(l => dynNames[l.col]);
-            const gi = (n) => { let i = elKeys.indexOf(n); if (i === -1) { elKeys.push(n); i = elKeys.length - 1; } return "DRC_HG_" + i; };
-            for (let i = 1; i < lv.length; i++) {
-                elConds.push("(" + gi(lv[i]) + " = 0" + (i + 1 < lv.length ? " AND " + gi(lv[i + 1]) + " = 1" : "") + " AND " + lv[i] + " IS NULL)");
-            }
-        });
-        const aggSel = "    SELECT LINE_ID" + dynNames.map(n => ", " + n).join("") + gSel(n => n) + measureCols.map(m => ", SUM(" + m.alias + ") AS " + m.alias).join("");
-        if (elConds.length) {
-            sql += "AGG AS (" + CRLF
-                + "    SELECT LINE_ID" + dynNames.map(n => ", " + n).join("") + gFlags.map((n, i) => ", DRC_G_" + i).join("") + measureCols.map(m => ", " + m.alias).join("") + CRLF
-                + "    FROM (" + CRLF
-                + aggSel + elKeys.map((n, i) => ", GROUPING(" + n + ") AS DRC_HG_" + i).join("") + CRLF
-                + lineFrom
-                + "    " + groupBy("LINE_ID", n => n) + CRLF
-                + "    ) DRC_HL" + CRLF
-                + "    WHERE NOT (" + elConds.join(" OR ") + ")" + CRLF
-                + ")" + CRLF + CRLF;   // [Tablas Draco] ramas que se acaban
-        } else {
-            sql += "AGG AS (" + CRLF
-                + aggSel + CRLF
-                + lineFrom
-                + "    " + groupBy("LINE_ID", n => n) + CRLF
-                + ")" + CRLF + CRLF;
-        }
+        sql += "AGG AS (" + CRLF
+            + "    SELECT LINE_ID" + dynNames.map(n => ", " + n).join("") + gSel(n => n) + measureCols.map(m => ", SUM(" + m.alias + ") AS " + m.alias).join("") + CRLF
+            + lineFrom
+            + "    " + groupBy("LINE_ID", n => n) + CRLF
+            + ")" + CRLF + CRLF;
     }
 
     // --- Agregación de excepción: AGG_E_n (la medida sumada por línea, columnas dinámicas y referencia; encima, la
@@ -4182,8 +4157,7 @@ async function jsonPaintHybrid(context, json, reportId, plan, editReportGrid) {
                     // (un texto NULL no la acorta), el valor es el texto de ese nivel.
                     const depthFld = fld.hostField || fld;
                     let depth = 0;
-                    // [Tablas Draco] hasta el último nivel con valor (con niveles vacíos por el medio, no se corta en el primero)
-                    depthFld.levels.forEach((l, i) => { if (!isNull(t.mem.attrs[l.col])) depth = i + 1; });
+                    while (depth < depthFld.levels.length && !isNull(t.mem.attrs[depthFld.levels[depth].col])) depth++;
                     if (depth > 0) {
                         const lv = fld.levels[Math.min(depth, fld.levels.length) - 1];
                         const v = t.mem.attrs[lv.col];
@@ -4294,9 +4268,7 @@ async function jsonPaintHybrid(context, json, reportId, plan, editReportGrid) {
     if (nTuples > 0) {
         const targets = [];
         for (let j = 0; j < nTuples; j++) targets.push(firstDyn + j);
-        // [Tablas Draco] una línea calculada sin formato propio toma el de la medida (antes salía con todos los decimales)
-        const fmtDef = plan.lines.length ? dracoMeasureNumberFormatByName(reportId, plan.lines[0].measure) : "";
-        applyDracoFormulaLines(sheet, reportId, staticLines, plan.staticIsRows, targets, fmtDef);
+        applyDracoFormulaLines(sheet, reportId, staticLines, plan.staticIsRows, targets);
     }
     if (props.overwriteStaticFormats) {
         await formatDracoStaticAxis(context, sheet, editReportGrid, plan.staticIsRows ? "rows" : "cols", staticLines);
@@ -4502,7 +4474,7 @@ async function formatDracoStaticAxis(context, sheet, editReportGrid, axis, scann
  *   isRows  : true si el eje Estático es Filas (las celdas van a lo ancho)
  *   targets : posiciones (columnas si isRows, filas si no) donde escribir
  */
-function applyDracoFormulaLines(sheet, reportId, lines, isRows, targets, defaultFormat) {
+function applyDracoFormulaLines(sheet, reportId, lines, isRows, targets) {
     const set = DracoCalcCellsByReport.get(dracoStateKey(reportId)) || new Set();
     const sorted = Array.from(new Set(targets)).sort((a, b) => a - b);
     // tramos contiguos de destino
@@ -4530,7 +4502,7 @@ function applyDracoFormulaLines(sheet, reportId, lines, isRows, targets, default
 
         // Formato de número (si se indicó). Con "barra", relleno con espacios
         // para dejar el número junto al extremo hacia el que crece su barra.
-        let numFmt = fmt || defaultFormat || "";   // [Tablas Draco] defaultFormat: el de la medida (modo Híbrido)
+        let numFmt = fmt || "";
         if (bar && bar.display === "bar") {
             const base = numFmt || "#,##0.00";
             numFmt = base.indexOf(";") !== -1 ? base : "* " + base + "\\ ;\\ -" + base + "* ;* " + base + "\\ ";
@@ -5453,8 +5425,7 @@ function dracoEmptyLevelParts(tuples) {
 function dracoEmptyLevelWrap(select, rest, tuples) {
     const p = dracoEmptyLevelParts(tuples);
     if (!p) return select + rest;
-    const exceptKw = (typeof Provider !== "undefined" && Provider.isSnowflake && Provider.isSnowflake()) ? "EXCLUDE" : "EXCEPT";   // Snowflake: * EXCLUDE
-    return "SELECT * " + exceptKw + " (" + p.names.join(", ") + ") FROM (" + CRLF + select + p.sel + rest + CRLF + ") DRC_EL" + CRLF + "WHERE " + p.where;
+    return "SELECT * EXCEPT (" + p.names.join(", ") + ") FROM (" + CRLF + select + p.sel + rest + CRLF + ") DRC_EL" + CRLF + "WHERE " + p.where;
 }
 
 function dracoAxisTuples(relGrid, withSubtotals) {
@@ -9064,12 +9035,21 @@ async function buildDracoPlanningReportContext(context, reportId, atributesGrid)
         return reportLevelBehavior;
     };
 
+    // «Planificar solo en» (opciones de la medida): null si la celda (dirección A1) cumple las condiciones; si no, el
+    // texto de la condición que no cumple. Ver dracoPlanFilterBlock.
+    const planFilterBlock = (zoneId, measureName, addr) => {
+        const opts = (zoneId && measureName) ? fieldOptions[`${zoneId}|MEASURE|${measureName}`] : null;
+        if (!opts || !Array.isArray(opts.planFilter) || !opts.planFilter.length) return null;
+        return dracoPlanFilterBlock(opts.planFilter, getCrossItemsForWriteback(addr));
+    };
+
     return {
         resolveMeasure,
         getCrossItems,
         getCrossItemsForWriteback,
         isMeasurePlanificable,
         dimensionsBehaviorForMeasure,
+        planFilterBlock,
         measureLabel: crossCtx ? crossCtx.measureLabel : "",
         filtersText: crossCtx ? crossCtx.filtersText : ""
     };
@@ -9085,6 +9065,59 @@ async function buildDracoPlanningReportContext(context, reportId, atributesGrid)
  *
  * Devuelve Map<reportId, (r, c) => boolean>.
  */
+/**
+ * «Planificar solo en» de una medida (opciones de campo: planFilter = [{ dim, attr, values: [...] }]): la medida solo se
+ * planifica en las celdas cuyo valor de dim.attr está en values (todas las condiciones a la vez). El valor sale del cruce
+ * de la celda (Filas/Columnas) o, si no está ahí, de un filtro del informe con un único valor. Sin valor: no cumple.
+ * Devuelve null si cumple; si no, el texto de la primera condición que no cumple (para el aviso).
+ */
+function dracoPlanFilterBlock(planFilter, items) {
+    if (!Array.isArray(planFilter) || !planFilter.length) return null;
+    const up = (s) => String(s === undefined || s === null ? "" : s).trim().toUpperCase();
+    for (const cond of planFilter) {
+        const vals = (cond && Array.isArray(cond.values) ? cond.values : []).map(up).filter(Boolean);
+        if (!cond || !cond.dim || !cond.attr || !vals.length) continue;
+        const it = (items || []).find(x => up(x.dim) === up(cond.dim) && up(x.attr) === up(cond.attr));
+        let v = it ? it.value : undefined;
+        if (v === undefined) {
+            const f = (ReportState.Filters || []).find(x => up(x.Dimension) === up(cond.dim) && up(x.AttributeName) === up(cond.attr));
+            if (f) v = singleDracoFilterValueForWriteback(f.Value);
+        }
+        if (v === undefined || v === null || vals.indexOf(up(v)) < 0) return `${cond.attr} = ${cond.values.join(" / ")}`;
+    }
+    return null;
+}
+
+/**
+ * Comprobación previa (Tablas Draco en PLANNING, antes de escribir): de una lista de celdas [{ reportId, r, c }] (0-based,
+ * coordenadas de la hoja), la primera que la medida no deja planificar por «Planificar solo en», o null.
+ * Devuelve { reportId, r, c, reason }.
+ */
+async function dracoPlanCellsBlocked(list) {
+    const ctxs = new Map();
+    let out = null;
+    await Excel.run(async (context) => {
+        for (const x of (list || [])) {
+            const id = Number(x.reportId);
+            if (!ctxs.has(id)) {
+                const report = window.ReportStore ? window.ReportStore.getReport(id) : null;
+                const modelName = report ? report.semanticModelName : "";
+                const grid = (modelName && window.SemanticModelStore) ? await window.SemanticModelStore.getModelGrid("MODEL_ATRIBUTES", modelName) : null;
+                let ctx = null;
+                try { ctx = await buildDracoPlanningReportContext(context, id, grid); } catch (e) { ctx = null; }
+                ctxs.set(id, ctx);
+            }
+            const ctx = ctxs.get(id);
+            if (!ctx) continue;
+            const m = ctx.resolveMeasure(x.r, x.c);
+            if (!m) continue;
+            const reason = ctx.planFilterBlock(m.zoneId, m.measureName, dracoColumnLetter(x.c + 1) + (x.r + 1));
+            if (reason) { out = { reportId: id, r: x.r, c: x.c, reason }; return; }
+        }
+    });
+    return out;
+}
+
 async function buildDracoPlanningMeasureCheckers(context, reportIds) {
     const checkers = new Map();
 
@@ -9094,7 +9127,9 @@ async function buildDracoPlanningMeasureCheckers(context, reportIds) {
             checkers.set(reportId, (r, c) => {
                 const m = ctx.resolveMeasure(r, c);
                 if (!m) return false; // no se pudo determinar la medida: por seguridad, no marcar
-                return ctx.isMeasurePlanificable(m.zoneId, m.measureName);
+                if (!ctx.isMeasurePlanificable(m.zoneId, m.measureName)) return false;
+                // «Planificar solo en»: fuera de sus condiciones la celda no se marca (ni se graba)
+                return !ctx.planFilterBlock(m.zoneId, m.measureName, dracoColumnLetter(c + 1) + (r + 1));
             });
         } catch (e) {
             console.warn(`[Draco] No se pudo resolver la medida del informe ${reportId} para comprobar "Planificable":`, e);
@@ -13835,6 +13870,13 @@ async function validateDracoPlanningMandatoryDimensions() {
                     const hasValue = (upperDim) => presentMap.has(upperDim) || filterValuesMap.has(upperDim);
                     const valueFor = (upperDim) => presentMap.has(upperDim) ? presentMap.get(upperDim) : filterValuesMap.get(upperDim);
 
+                    // «Planificar solo en» de la medida: si la celda no cumple, no se graba
+                    const blocked = measure ? ctx.planFilterBlock(measure.zoneId, measure.measureName, entry.address) : null;
+                    if (blocked) {
+                        errors.push({ reportName, cell: entry.sheetName + "!" + entry.address, missingDims: [], notAllowed: blocked });
+                        continue;
+                    }
+
                     const requiredDims = Object.keys(behavior).filter(dim => behavior[dim] && behavior[dim].required);
                     const missing = requiredDims.filter(dim => !hasValue(String(dim).toUpperCase()));
 
@@ -14209,7 +14251,7 @@ async function guardarPlanificacion(event) {
         }
         if (!validation.valid) {
             const detalle = validation.errors
-                .map(e => `${e.reportName} · ${e.cell}: ${e.missingDims.join(", ")}`)
+                .map(e => `${e.reportName} · ${e.cell}: ${e.notAllowed ? "solo se planifica en " + e.notAllowed : e.missingDims.join(", ")}`)
                 .join("\n");
             showPlanningValidationBadge(false, detalle);
             return;

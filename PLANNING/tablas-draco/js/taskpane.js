@@ -3831,6 +3831,13 @@ const TaskPaneApp = {
                     (Propiedades del informe).
                 </div>
                 <div id="optDimensionsBehaviorContainer" style="display:${options.dimensionsBehaviorCustom ? "flex" : "none"}; flex-direction:column; gap:6px; max-height:180px; overflow-y:auto;"></div>
+                <div class="field-options-field-label" style="margin-top:10px; font-weight:600;">Planificar solo en</div>
+                <div style="font-size:10px; color:#605e5c; margin:2px 0 6px;">
+                    Sin condiciones se planifica en todas las celdas. Con alguna, solo en las que la cumplen
+                    (p. ej. version · VERSION = Final Plan). Varios valores, separados por «;».
+                </div>
+                <div id="optPlanFilterBox" style="display:flex; flex-direction:column; gap:4px;"></div>
+                <button type="button" id="optPlanFilterAdd" style="margin-top:4px; align-self:flex-start; font-size:11px;">+ Añadir condición</button>
             </div>
         `;
 
@@ -3867,6 +3874,17 @@ const TaskPaneApp = {
                 };
             });
             current.dimensionsBehavior = dimensionsBehavior;
+
+            // «Planificar solo en»: [{ dim, attr, values }] (solo las condiciones con campo y algún valor)
+            const planFilter = [];
+            wrap.querySelectorAll("#optPlanFilterBox .plan-filter-row").forEach(row => {
+                const f = row.querySelector(".plan-filter-field").value, vals = row.querySelector(".plan-filter-values").value
+                    .split(";").map(v => v.trim()).filter(Boolean);
+                if (!f || !vals.length) return;
+                const i = f.indexOf("|");
+                planFilter.push({ dim: f.slice(0, i), attr: f.slice(i + 1), values: vals });
+            });
+            if (planFilter.length) current.planFilter = planFilter; else delete current.planFilter;
 
             this.setFieldOptions(zoneId, entry, current);
             this.scheduleAutoUpdate();
@@ -3906,7 +3924,56 @@ const TaskPaneApp = {
             await this.fillDimensionsBehaviorContainer(dimsContainer, options.dimensionsBehavior || {});
         }
 
+        // «Planificar solo en»: filas de condición (campo + valores); los cambios se guardan como el resto
+        const pfBox = wrap.querySelector("#optPlanFilterBox");
+        pfBox.addEventListener("change", persist);
+        pfBox.addEventListener("click", (e) => {
+            const x = e.target.closest && e.target.closest(".plan-filter-del");
+            if (!x) return;
+            x.closest(".plan-filter-row").remove();
+            persist();
+        });
+        const pfItems = await this.planFilterFields();
+        const pfRow = (cond) => this.planFilterRow(pfBox, pfItems, cond || null);
+        (Array.isArray(options.planFilter) ? options.planFilter : []).forEach(pfRow);
+        wrap.querySelector("#optPlanFilterAdd").addEventListener("click", () => pfRow(null));
+
         return wrap;
+    },
+
+    // «Planificar solo en»: atributos del modelo del informe para elegir el campo de cada condición
+    async planFilterFields() {
+        try {
+            const report = (this.currentReportId && window.ReportStore) ? window.ReportStore.getReport(this.currentReportId) : null;
+            const modelName = report ? report.semanticModelName : "";
+            if (!modelName || !window.SemanticModelStore) return [];
+            const grid = await window.SemanticModelStore.getModelGrid("MODEL_ATRIBUTES", modelName);
+            const values = grid && grid.values ? grid.values : [];
+            const items = [], seen = new Set();
+            for (let r = 1; r < values.length; r++) {
+                const dim = values[r] && values[r][1], attr = values[r] && values[r][2];
+                if (!dim || !attr || seen.has(dim + "|" + attr)) continue;
+                seen.add(dim + "|" + attr);
+                items.push({ dim: String(dim), attr: String(attr) });
+            }
+            return items;
+        } catch (e) { console.warn("[Draco] No se pudieron leer los atributos para «Planificar solo en»:", e); return []; }
+    },
+
+    planFilterRow(box, items, cond) {
+        const esc = (s) => String(s === undefined || s === null ? "" : s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+        const cur = cond ? cond.dim + "|" + cond.attr : "";
+        const list = items.slice();
+        if (cur && !list.some(it => (it.dim + "|" + it.attr).toUpperCase() === cur.toUpperCase())) list.unshift({ dim: cond.dim, attr: cond.attr });
+        const row = document.createElement("div");
+        row.className = "plan-filter-row";
+        row.style.cssText = "display:flex; gap:4px; align-items:center;";
+        row.innerHTML = `<select class="plan-filter-field" style="flex:1; min-width:0; font-size:11px;"><option value="">Campo…</option>${list.map(it => {
+                const k = it.dim + "|" + it.attr;
+                return `<option value="${esc(k)}" ${k.toUpperCase() === cur.toUpperCase() ? "selected" : ""}>${esc(it.dim + " · " + it.attr)}</option>`; }).join("")}</select>`
+            + `<input class="plan-filter-values" type="text" placeholder="Valores (;)" value="${esc(cond ? (cond.values || []).join("; ") : "")}" style="flex:1; min-width:0; font-size:11px;">`
+            + `<button type="button" class="plan-filter-del" title="Quitar condición" style="font-size:11px;">✕</button>`;
+        box.appendChild(row);
     },
 
     // Agregación de excepción: una casilla por cada atributo de las dimensiones del modelo del informe
