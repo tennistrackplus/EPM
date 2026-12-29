@@ -5,63 +5,20 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 
 ## Pendientes
 - **Cabeceras de columna corridas con «ID y texto» en filas:** con la jerarquía en «ID y texto» hay dos columnas de etiquetas, pero al crear la tabla desde la definición del .draco (`createFromSpec`) las cabeceras de columna se colocan como si hubiera una sola: quedan una columna a la izquierda y, al guardar, el dato puede grabarse en la columna equivocada (en la simulación, el de B2C fue a «TOTAL»). Comprobar si pasa también en la tabla real.
+- **Llevar al add-in** los cambios del motor y del pintado: textos por nivel en jerarquías, guardar con «ID y texto» y con «Texto», sangría vista, ramas vacías e icono ▾ en hojas colgadas.
 - **GROUPING SETS repetidos:** en el informe de Ajustes, 206 conjuntos de los que solo 30 son distintos (ya estaba antes del v22); quitarlos ahorraría trabajo a BigQuery sin cambiar el resultado (hay SELECT DISTINCT).
 - Modelo de KPIs «Ajustes» del .draco sin TEXTO en BIC_ZCEPGN.
 - **Informes con los dos ejes estáticos:** si filas y columnas filtran por atributos con el mismo nombre de dimensiones distintas, la consulta (BASE/TAGGED con ROW_IDS y COLUMN_IDS) podría dar el mismo «ambiguous» que tenían los híbridos. No probado; corregirlo igual si aparece.
 - **Tarjetas con etiqueta según el valor:** la etiqueta pequeña de una tarjeta es texto fijo (no admite $$KPI$$ ni cambia de color). Para la conciliación haría falta que dijera «Diferencias»/«Sin diferencias» según el KPI de diferencia y que se pusiera en rojo si no es 0. Los contadores de arriba del panel (Escenarios OK, Con diferencias, Sociedades afectadas) siguen siendo fijos por lo mismo.
-- **Minigráfico de KPIs: columna del periodo.** Un KPI que entra en un KPI calculado con minigráfico debería usar la columna de periodo del calculado si él no tiene una propia. Hoy, sin indicarla, es `PERIODO`, que en `bqv_reporting` no existe (allí es `FISCPER`): «Name PERIODO not found inside f». Mientras tanto, poner `FISCPER` en «Columna del periodo en el cubo».
-- **Contraer y expandir en tablas con un eje fijo (modo híbrido):** las filas de la jerarquía se pintan como lista con sangría, sin ▾/▸ para plegar nodos.
-- **Minigráfico de KPIs: una sola consulta.** Las tendencias se piden con una consulta por KPI, una detrás de otra; juntarlas como los valores (una consulta, una columna por KPI, agrupada por periodo).
 
-## Informes vinculados en Tablas Draco (vuelven a pintarse)
-- El vinculado no salía: desde que el motor se regeneró del add-in (#30), para saber dónde está pintado el principal solo cuenta los nombres definidos de tipo «Range», y el `host-bridge` de Planning no daba el tipo en `names.getItemOrNullObject`. Ahora lo da (también en `tools/templates/host-bridge.js`).
+## «Planificar solo en»: condición de planificación en la medida (add-in y web)
+- Opciones de la medida → Planificación: debajo de «Planificable», condiciones «campo = valores» (varios valores con «;»). Sin condiciones, como siempre. Con alguna, la medida solo se planifica en las celdas que la cumplen: el valor sale del cruce de la celda o, si no está ahí, de un filtro del informe con un único valor. Ej.: version · VERSION = Final Plan.
+- Fuera de la condición, la celda no se marca (en Excel no se pone en cian) ni se graba; al validar se rechaza con «solo se planifica en …». En la web se avisa antes de grabar.
+- Se guarda en las opciones de campo de la medida (`planFilter: [{ dim, attr, values }]`); también desde el .draco (`measureOptions` de `dracoNew`).
+- Motor: `dracoPlanFilterBlock`, `planFilterBlock` en el contexto de planificación, `dracoPlanCellsBlocked` (comprobación previa de la web). Panel: `ADDIN/src/js/taskpane.js`.
 
-## KPIs calculados: SI, comparaciones y ABS
-- La fórmula de un KPI calculado admite `SI(condición; sí; no)` (o `IF`), las comparaciones `= <> < > <= >=` (1 si se cumple, 0 si no) y `ABS(x)`. Los argumentos van separados por `;` y los decimales pueden llevar coma (`0,5`).
-- Ejemplo: escenarios sin diferencia = `SI(ABS(CONC_DIF_TOTAL) < 0,5; 1; 0) + SI(ABS(CONC_DIF_ORG) < 0,5; 1; 0) + …`. Si algún KPI de la fórmula no tiene valor, el calculado sale vacío.
-
-## Monitor de la función al lanzarla desde un botón
-- Con la acción «Ejecutar función» en un botón o una tarjeta, los bloques «Función de Planning» de esa misma función que haya en la página siguen la ejecución en su monitor (consultan el estado cada 3 s y una vez más al terminar). Uso típico: botón «Conciliar» que abre el popup con el monitor y lanza la función.
-
-## Add-in alineado con el motor de Tablas Draco
-- `ADDIN/src/js/commands.js` y `reportStore.js` llevan ya los cambios hechos en `PLANNING/tablas-draco`: ramas vacías y ramas que se acaban (modo dinámico e híbrido), icono ▾ y profundidad hasta el último nivel con valor, textos por nivel en jerarquías, columnas con el mismo nombre en híbridos, formato de líneas calculadas y el código que acompaña a un texto (`dracoWithIdPartner`). `tools/sync-addin.py` genera ahora exactamente los mismos `commands.js` y `reportStore.js` que hay en Planning.
-- Snowflake: la consulta de ramas vacías usa `SELECT * EXCLUDE (…)` (en BigQuery y Databricks, `EXCEPT`).
-- Sube la versión de caché de `commands.js` y `reportStore.js` en `taskpane.html` y `commands.html`.
-
-## Tablas con un eje fijo (híbrido) y jerarquías con ramas que se acaban
-- Una sociedad colgada de un nodo con los niveles siguientes vacíos (G99 bajo «Grupo Telefónica») pisaba el total del nodo: «Grupo Telefónica» salía solo con el valor de G99. Ahora el nodo es la suma de todo lo de debajo (se descarta la fila repetida, como ya se hacía en el modo dinámico).
-- La profundidad de cada fila se mide hasta el último nivel con valor (no hasta el primero vacío).
-- En el informe, la raíz de la jerarquía cuenta para la sangría (antes su primer hijo subía a su altura).
-- Una columna calculada sin formato propio (p. ej. «Diferencia») toma el de la medida.
-
-## Bloque «Función de Planning»
-- Nuevo bloque en Datos (solo dentro de Draco Planning): la pantalla de una función de Draco ▸ Funciones con sus variables, ▶ Ejecutar y el monitor de la última ejecución (estado, inicio y mensaje de error). Es el mismo bloque y aspecto que «Flujo de carga» (`flowRun` con `src:'fn'`).
-- Se lanza sin esperar (`fn.start`) y el monitor sigue `FUNCIONES_RUNS` cada 3 s (`fn.status`). Al terminar bien vuelve a leer tablas, gráficos y KPIs de la página, como al terminar una carga.
-- Uso típico: un popup con este bloque, abierto desde un botón o una tarjeta con la acción «Abrir popup».
-
-## KPIs: tendencia solo cuando hace falta
-- Un KPI que se usa en un KPI calculado ya no pide su tendencia siempre: solo si ese calculado tiene minigráfico. Antes, en el informe de Ajustes, cada cambio de filtro lanzaba 1 consulta de valores y 16 de tendencia (una tras otra, y fallando por la columna `PERIODO`); ahora, 1.
-
-## Funciones: tipo «Fórmula» (SQL) y acción «Ejecutar función» en los informes
-- **Fórmula** (Draco ▸ Funciones ▸ Nueva ▸ Fórmula): una o varias líneas `[MEDIDA, DIMENSIÓN=valor, …] = SELECT …`.
-  - Izquierda: medida destino y valores fijos (`ESCENARIO=REAL`, `'texto'` o `@VARIABLE` de la pantalla).
-  - El SELECT devuelve el resto de dimensiones del cubo con sus nombres y `VALOR` (o el nombre de la medida). Una dimensión que no está ni a la izquierda ni en el SELECT se graba NULL.
-  - `@NOMBRE`: variable de la pantalla (las de tipo número van sin comillas; con varios valores, `('a', 'b')` para `IN @NOMBRE`). `{CUBO}`: el cubo ya sumado.
-  - Se graba la diferencia con lo que ya hay (el cubo suma filas): queda igual a VALOR. Lo que el SELECT no devuelve no se toca. Todas las líneas en una transacción de BigQuery: todo o nada.
-  - Opción **«Solo insertar»**: graba VALOR tal cual, sumándolo a lo que haya (ejecutarla 3 veces suma 3 veces).
-  - `js/function-formula.js` (nuevo); `js/functions.js` (tipo, editor, ejecución).
-- **Acción «Ejecutar función de Planning»** en botones, tarjetas y etiquetas del informe: función del proyecto y, para cada variable, un filtro de la barra (lo elegido) o un valor fijo. Se ejecuta con la sesión de quien pulsa (sus permisos de BigQuery), queda en el Monitor de la función y, al terminar, se vuelven a leer las tablas, gráficos y KPIs. `js/informes-funciones.js` (nuevo, operaciones `fn.*`).
-
-## Modelos semánticos del informe en el .draco
-- El `.draco` puede llevar los modelos semánticos del informe (los de la barra «Modelos semánticos»): `"semanticModels": [{ "name", "model", "origin"? }]`.
-- **Al importar**, antes que nada, se dan de alta en el informe; si ya existe uno con ese nombre y ha cambiado, se actualiza; si es igual, no se toca. Así las tablas de `dracoNew` y los filtros pueden usarlos como cubo.
-- **Al exportar** se incluyen los del informe abierto.
-- **Corrección:** las tablas de `dracoNew` se crean con el informe abierto como ámbito; antes, en un informe nuevo, no veían sus modelos semánticos («el cubo … no existe en este proyecto»).
-
-## Tarjetas con varias acciones y acción «Filtrar Tablas y KPIs Draco»
-- **Tarjetas:** cada tarjeta tiene **Acciones al pulsar la tarjeta**, con la misma ventana que los botones (se ejecutan en orden). Si tiene acciones, al pulsarla se ejecutan ellas y no el enlace. En el JSON: `"actions": [...]` en el elemento de `cards`.
-- **Acción nueva «Filtrar Tablas y KPIs Draco»** (botones, tarjetas y etiquetas): cubo, campo, valor y a qué Tablas, Gráficos y KPIs Draco se aplica. Sustituye lo que esos objetos filtren por ese campo (también el filtro de la barra) y se mantiene hasta que otra acción lo cambie; «Todos» lo quita. No se ve en la barra. En el JSON: `{ "t": "filter", "cube", "dim", "attr", "value", "objs": [{ "k": "tc"|"kpi", "id" }] }`.
-- Ejemplo: una tarjeta que filtra Escenario = REAL y abre un popup.
+## Filtro «Campos del eje» que no cambiaba la tabla
+- El selector de campos del eje (filtro de tipo eje, p. ej. «Payment terms fields») solo cambiaba `expandedRows`/`expandedCols` del informe, pero el motor pinta según `rows`/`columns`: salía el hueco de las columnas nuevas sin datos, o nada. Ahora `applyAxis` cambia también los campos del eje (y al quitar la selección vuelve a los originales). Pasaba también con el motor de antes de estos cambios.
 
 ## Tablas desde el .draco con dimensiones de la tabla de hechos
 - `dracoNew` (tablas que se crean al importar el .draco) no aceptaba filtros ni campos de dimensiones de la tabla de hechos sin atributos (p. ej. `ESCENARIO_DEST.ESCENARIO_DEST`, `ZCMEASURE.ZCMEASURE`): «no es un campo del cubo». Ahora se usan como DIM.DIM, igual que en los KPIs y en el motor.
