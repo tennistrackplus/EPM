@@ -24,7 +24,7 @@ const DracoTables = {
     MAX_NAME: 120,
     MAX_DESC: 500,
     MAX_ENGINES: 6,
-    ENGINE_URL: "tablas-draco/engine.html?v=20261223a",
+    ENGINE_URL: "tablas-draco/engine.html?v=20261221a",
 
     engines: new Map(),      // "proyecto:id" -> { frame, host, stamp, chain, lastUse }
     pending: {},             // precarga: "proyecto:id" -> { pr, at }
@@ -651,7 +651,6 @@ const DracoTables = {
             if (!o) return;
             const cell = {};
             ["v", "b", "i", "u", "al", "nf", "ind", "bg", "col", "fs"].forEach(p => { if (o[p] !== undefined && o[p] !== "" && o[p] !== 0) cell[p] = o[p]; });
-            if (o.ind === 0 && o.v !== undefined && o.v !== "") cell.ind = 0;   // sangría 0 escrita por el motor (raíz de una jerarquía): cuenta en visualIndent
             const bd = (b) => (b && (b.style === undefined || b.style !== "none")) ? (b.color || "#000000") : 0;
             const edges = { t: bd(o.bt), r: bd(o.br), b: bd(o.bb), l: bd(o.bl) };
             if (edges.t || edges.r || edges.b || edges.l) cell.bd = edges;
@@ -2031,10 +2030,11 @@ const DracoTables = {
         if (!eng.axisOrig) {
             if (!axis) return false;
             eng.axisOrig = { expandedRows: JSON.parse(JSON.stringify(d.expandedRows || [])), expandedCols: JSON.parse(JSON.stringify(d.expandedCols || [])),
+                rows: JSON.parse(JSON.stringify(d.rows || [])), columns: JSON.parse(JSON.stringify(d.columns || [])),
                 rrAddress: d.rrAddress || "", rcAddress: d.rcAddress || "" };
         }
         const orig = eng.axisOrig, fields = axis && Array.isArray(axis.fields) ? axis.fields.filter(f => f && f.dim && f.attr) : [];
-        let er = orig.expandedRows, ec = orig.expandedCols;
+        let er = orig.expandedRows, ec = orig.expandedCols, ro = orig.rows || [], co = orig.columns || [];
         if (fields.length) {
             const key = (e) => String(e[0]).toUpperCase() + "|" + String(e[1]).toUpperCase();
             const known = {};
@@ -2042,6 +2042,14 @@ const DracoTables = {
             const entries = fields.map(f => known[key([f.dim, f.attr])] || [f.dim, f.attr, "1", "", "", ""]);
             if (axis.axis === "cols") ec = entries.concat(orig.expandedCols.filter(e => e && e[0] === "MEASURE"));
             else er = entries.concat(orig.expandedRows.filter(e => e && e[0] === "MEASURE"));
+            // Los campos del eje (rows/columns) también: el motor pinta según ellos (con solo expandedRows salía el hueco
+            // de la columna nueva pero sin datos).
+            const fkey = (o) => String(o.dimension).toUpperCase() + "|" + String(o.name).toUpperCase();
+            const knownF = {};
+            (orig.rows || []).concat(orig.columns || []).forEach(o => { if (o && o.dimension !== "MEASURE" && !o.isHierarchy) knownF[fkey(o)] = o; });
+            const items = fields.map(f => knownF[fkey({ dimension: f.dim, name: f.attr })] || { dimension: f.dim, name: f.attr, isHierarchy: false });
+            if (axis.axis === "cols") co = items.concat((orig.columns || []).filter(o => o && o.dimension === "MEASURE"));
+            else ro = items.concat((orig.rows || []).filter(o => o && o.dimension === "MEASURE"));
         }
         // Con más (o menos) campos en el eje cambia el tamaño de su cabecera (en Excel lo recoloca el panel de diseño).
         // rrAddress y rcAddress son RANGOS ("B4:C4", "D2:D3"; también con $ u hoja): rr = cabeceras de fila (su ancho =
@@ -2064,8 +2072,10 @@ const DracoTables = {
         const rr = (dc || dr) ? move(orig.rrAddress, o => { o.c2 += dc; o.r1 += dr; o.r2 += dr; }) : orig.rrAddress;
         const rc = (dc || dr) ? move(orig.rcAddress, o => { o.c1 += dc; o.c2 += dc; o.r2 += dr; }) : orig.rcAddress;
         if (JSON.stringify(d.expandedRows || []) !== JSON.stringify(er) || JSON.stringify(d.expandedCols || []) !== JSON.stringify(ec)
+            || JSON.stringify(d.rows || []) !== JSON.stringify(ro) || JSON.stringify(d.columns || []) !== JSON.stringify(co)
             || (d.rcAddress || "") !== rc || (d.rrAddress || "") !== rr) {
-            await win.ReportStore.updateDesignFields(def.reportId, { expandedRows: JSON.parse(JSON.stringify(er)), expandedCols: JSON.parse(JSON.stringify(ec)), rcAddress: rc, rrAddress: rr });
+            await win.ReportStore.updateDesignFields(def.reportId, { expandedRows: JSON.parse(JSON.stringify(er)), expandedCols: JSON.parse(JSON.stringify(ec)),
+                rows: JSON.parse(JSON.stringify(ro)), columns: JSON.parse(JSON.stringify(co)), rcAddress: rc, rrAddress: rr });
         }
         return JSON.stringify(er) !== JSON.stringify(orig.expandedRows) || JSON.stringify(ec) !== JSON.stringify(orig.expandedCols);
     },
