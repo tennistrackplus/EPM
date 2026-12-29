@@ -142,6 +142,7 @@ const FlowLocal = {
             const file = files[path] || (Object.keys(files).length === 1 ? Object.values(files)[0] : null);
             if (!file) throw new Error(`No hay fichero para la interfaz «${itf.name}». Elígelo en la pantalla y asigna su variable a «Ruta storage» en el flujo.`);
             data = await this.readFile(file, itf);
+            if (!data.rows.length) return 0;    // fichero vacío (o solo cabecera): nada que cargar, el paso termina bien
         } else {
             data = await this.readTable(itf.origin);
         }
@@ -308,8 +309,7 @@ const FlowLocal = {
                 let j;
                 try { j = JSON.parse(text); } catch (e) { throw new Error(`«${file.name}» no es un JSON válido.`); }
                 const d = this.fromObjects(Array.isArray(j) ? j : [j]);
-                if (!d.rows.length) throw new Error(`«${file.name}» no tiene filas.`);
-                return d;
+                return d;    // sin filas: el paso termina bien con 0 (ver runStep)
             }
             grid = this.parseCsv(text, v.SEPARADOR_CAMPO || ",");
         } else throw new Error(`Tipo de fichero no admitido todavía: ${type}.`);
@@ -317,7 +317,7 @@ const FlowLocal = {
         const head = v.TIENE_CABECERA === "false" ? 0 : Math.max(1, parseInt(v.LINEAS_CABECERA || "1", 10) || 1);
         let columns, rows;
         if (head) {
-            if (!grid.length) throw new Error(`«${file.name}» está vacío.`);
+            if (!grid.length) return { columns: [], rows: [] };    // fichero vacío: el paso termina bien con 0 (ver runStep)
             columns = (grid[head - 1] ? grid[head - 1].cells : []).map(c => String(c == null ? "" : c).trim());
             rows = grid.slice(head);
         } else {
@@ -326,8 +326,7 @@ const FlowLocal = {
             columns = Array.from({ length: n }, (_, i) => (itf.inputs[i] && itf.inputs[i].CAMPO) || `campo_${i + 1}`);
             rows = grid;
         }
-        if (!rows.length) throw new Error(`«${file.name}» no tiene filas de datos.`);
-        return { columns, rows };
+        return { columns, rows };    // solo cabecera (o nada): 0 filas, el paso termina bien (ver runStep)
     },
 
     parseCsv(text, sep) {
