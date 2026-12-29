@@ -9118,6 +9118,29 @@ async function dracoPlanCellsBlocked(list) {
     return out;
 }
 
+/**
+ * Celdas de un rango de valores (0-based, coordenadas de la hoja) que la medida NO deja planificar por «Planificar solo
+ * en». Solo si alguna medida del informe tiene condiciones (si no, lista vacía sin calcular nada). Devuelve ["r_c", ...].
+ * Lo usa la web para no mostrar esas celdas como editables.
+ */
+async function dracoPlanBlockedCells(reportId, r1, c1, r2, c2) {
+    const id = Number(reportId);
+    const report = window.ReportStore ? window.ReportStore.getReport(id) : null;
+    const fo = (report && report.design && report.design.fieldOptions) || {};
+    if (!Object.keys(fo).some(k => /\|MEASURE\|/.test(k) && Array.isArray(fo[k].planFilter) && fo[k].planFilter.length)) return [];
+    const out = [];
+    await Excel.run(async (context) => {
+        const modelName = report ? report.semanticModelName : "";
+        const grid = (modelName && window.SemanticModelStore) ? await window.SemanticModelStore.getModelGrid("MODEL_ATRIBUTES", modelName) : null;
+        const ctx = await buildDracoPlanningReportContext(context, id, grid);
+        for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) {
+            const m = ctx.resolveMeasure(r, c);
+            if (m && ctx.planFilterBlock(m.zoneId, m.measureName, dracoColumnLetter(c + 1) + (r + 1))) out.push(r + "_" + c);
+        }
+    });
+    return out;
+}
+
 async function buildDracoPlanningMeasureCheckers(context, reportIds) {
     const checkers = new Map();
 
@@ -12806,8 +12829,8 @@ async function dracoPaintedRanges(context, ids) {
     await context.sync();
     return live;
 }
-/** Pinta cada vinculado pegado a lo ya pintado (principal + vinculados anteriores), con una
- *  columna (o fila) vacía de separación y alineado con el eje del principal. */
+/** Pinta cada vinculado pegado a lo ya pintado (principal + vinculados anteriores), sin columna (o fila) vacía
+ *  de separación (antes la había: en la web se veía un hueco en medio de la tabla), y alineado con el eje del principal. */
 async function dracoPaintLinkedChain(context, mainId, linkedIds, jsons) {
     for (let i = 0; i < linkedIds.length; i++) {
         const id = linkedIds[i], json = jsons[i], l = dracoLinkOf(id);
@@ -12819,12 +12842,12 @@ async function dracoPaintLinkedChain(context, mainId, linkedIds, jsons) {
             const base = mainOf("rows") || mainOf("values");
             if (!base) continue;                                   // el principal no tiene filas: nada con lo que alinear
             row = base.rowIndex + 1;
-            col = Math.max(...live.map(x => x.r.columnIndex + x.r.columnCount)) + 2;
+            col = Math.max(...live.map(x => x.r.columnIndex + x.r.columnCount)) + 1;
         } else {
             const base = mainOf("cols") || mainOf("values");
             if (!base) continue;
             col = base.columnIndex + 1;
-            row = Math.max(...live.map(x => x.r.rowIndex + x.r.rowCount)) + 2;
+            row = Math.max(...live.map(x => x.r.rowIndex + x.r.rowCount)) + 1;
         }
         dracoShareCollapseState(mainId, id, l.axis);
         DracoLinkPaint = { reportId: id, axis: l.axis, row, col };
