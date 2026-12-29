@@ -1402,6 +1402,14 @@ const DracoTables = {
                     written = true;
                     done.push({ r, c });
                 }
+                // «Planificar solo en» de la medida (opciones de campo): el motor no marcaría esas celdas y se quedarían sin
+                // grabar sin decir nada; se avisa antes.
+                if (typeof win.dracoPlanCellsBlocked === "function") {
+                    const list = done.map(x => { const rg = ranges.find(g => x.r >= g.r1 && x.r <= g.r2 && x.c >= g.c1 && x.c <= g.c2);
+                        return rg ? { reportId: rg.reportId, r: x.r, c: x.c } : null; }).filter(Boolean);
+                    const b = list.length ? await win.dracoPlanCellsBlocked(list) : null;
+                    if (b) throw this.fail("NOT_ALLOWED", `Esta medida solo se planifica en ${b.reason}: alguna de las celdas modificadas no cumple esa condición.`);
+                }
                 await log.step("2. Escribir las celdas en el motor", () => this.firePlanChanges(win, done));
                 const validation = await log.step("3. Validar los cambios", async () => {
                     this.planWithoutTexts(win);
@@ -1441,7 +1449,7 @@ const DracoTables = {
     //   filtros: "DIM.ATTR": ["v1", ...]  ·  "DIM.ATTR": { values: [...], exclude: [...] }
     //            "DIM>Jerarquía": { "ATTR": "valor" | [...] }  ·  "DIM>Jerarquía": { include: { "ATTR": ... }, exclude: { "ATTR": ... } }
     //   measuresIn: "filters" (una sola medida, en la zona de filtros, como en el diseñador)
-    //   measureOptions: { "MEDIDA": { planificable, numberFormat, decimals, aggregation } }
+    //   measureOptions: { "MEDIDA": { planificable, numberFormat, decimals, aggregation, planFilter: [{ dim, attr, values }] } }
     //   planning: true (informe de planificación) · dimensionsBehavior: { DIM: { required, mode } } (propiedades del informe)
     // Se valida TODO contra el modelo del cubo antes de crear nada; cada tabla se crea con el mismo motor y el
     // mismo guardado que el diseñador. Devuelve { key: { id, name } }.
@@ -1609,7 +1617,7 @@ const DracoTables = {
             else filters.push({ dimension: "MEASURE", name: mItems[0].name, isHierarchy: false, realAttribute: mItems[0].name, value: "" });
         }
         const mZone = inFilters ? "filters" : (inRows ? "rows" : "columns");
-        const MOPT_KEYS = ["planificable", "numberFormat", "decimals", "aggregation"];
+        const MOPT_KEYS = ["planificable", "numberFormat", "decimals", "aggregation", "planFilter"];
         Object.keys(d.measureOptions || {}).forEach(mn => {
             const f = meas[up(mn)];
             if (!f || !mItems.some(x => x.name === f.name)) { errors.push(`«${d.name || d.key}»: measureOptions «${mn}» no es una medida de la tabla.`); return; }
