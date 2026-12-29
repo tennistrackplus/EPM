@@ -630,6 +630,18 @@ const DracoTables = {
         }).filter(Boolean);
     },
 
+    /** «Planificar solo en» (opciones de la medida): celdas de planificación que la medida no deja editar (host.planBlocked). */
+    async refreshPlanBlocked(eng) {
+        const host = eng.host, win = eng.frame && eng.frame.contentWindow;
+        host.planBlocked = null;
+        if (!win || typeof win.dracoPlanBlockedCells !== "function") return;
+        try {
+            const set = new Set();
+            for (const x of this.planningRanges(host)) (await win.dracoPlanBlockedCells(x.reportId, x.r1, x.c1, x.r2, x.c2)).forEach(k => set.add(k));
+            host.planBlocked = set.size ? set : null;
+        } catch (e) { console.warn("[Draco] No se pudo comprobar «Planificar solo en»:", e); }
+    },
+
     snapshot(host) {
         const cells = host.state.cells || {};
         const plan = this.planningRanges(host);
@@ -671,6 +683,7 @@ const DracoTables = {
         plan.forEach(x => {
             for (let r = x.r1; r <= x.r2; r++) for (let c = x.c1; c <= x.c2; c++) {
                 if (isCalc(x.reportId, r, c)) continue;
+                if (host.planBlocked && host.planBlocked.has(r + "_" + c)) continue;   // «Planificar solo en»: no editable
                 const k = `${r - r1}_${c - c1}`;
                 out[k] = Object.assign(out[k] || {}, { pl: 1 });
             }
@@ -2018,6 +2031,7 @@ const DracoTables = {
             try { await win.DracoEngineApi.refresh(def.reportId, (rf.length || group || axisChanged) ? null : row.SQL_TEXT); }
             finally { win.__dracoRuntimeFilters = null; }
             const variables = win.DracoVariables ? win.DracoVariables.list() : [];
+            await this.refreshPlanBlocked(eng);
             eng.rf = rf; eng.sig = this.runSig(opts); eng.stale = false;
             return { id, nombre: row.NOMBRE, motor: row.MOTOR || "", sqlGenerado: row.SQL_GENERADO || null, desfasado: item.desfasado, variables, grid: this.snapshot(eng.host) };
         });
@@ -2097,6 +2111,7 @@ const DracoTables = {
         const result = eng.chain.then(async () => {
             const win = eng.frame.contentWindow;
             await win.__fireExcelEvent("onSingleClicked", sn.r0 + r, sn.c0 + c);
+            await this.refreshPlanBlocked(eng);
             return { id, grid: this.snapshot(eng.host) };
         });
         eng.chain = result.catch(() => {});
