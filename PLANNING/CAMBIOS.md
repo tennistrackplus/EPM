@@ -11,6 +11,11 @@ No hay que tocar `config.js` ni instalar nada: es JavaScript puro como el resto.
 - **Informes con los dos ejes estáticos:** si filas y columnas filtran por atributos con el mismo nombre de dimensiones distintas, la consulta (BASE/TAGGED con ROW_IDS y COLUMN_IDS) podría dar el mismo «ambiguous» que tenían los híbridos. No probado; corregirlo igual si aparece.
 - **Tarjetas con etiqueta según el valor:** la etiqueta pequeña de una tarjeta es texto fijo (no admite $$KPI$$ ni cambia de color). Para la conciliación haría falta que dijera «Diferencias»/«Sin diferencias» según el KPI de diferencia y que se pusiera en rojo si no es 0. Los contadores de arriba del panel (Escenarios OK, Con diferencias, Sociedades afectadas) siguen siendo fijos por lo mismo.
 
+## Informe generado: celdas no planificables, informes unidos y esquina de la cabecera
+- Las celdas que «Planificar solo en» deja fuera ya no se muestran como editables (ni fondo de planificación ni se pueden escribir): tras cada consulta y al plegar/desplegar se pide al motor la lista (`dracoPlanBlockedCells`, `host.planBlocked`).
+- Informes vinculados: el vinculado se pinta pegado al anterior, sin columna (o fila) vacía de separación. Cambia también en Excel.
+- Esquina de arriba a la izquierda (cabecera vacía encima de las etiquetas de fila): sin líneas ni fondo (`dt-corner`).
+
 ## «Planificar solo en»: condición de planificación en la medida (add-in y web)
 - Opciones de la medida → Planificación: debajo de «Planificable», condiciones «campo = valores» (varios valores con «;»). Sin condiciones, como siempre. Con alguna, la medida solo se planifica en las celdas que la cumplen: el valor sale del cruce de la celda o, si no está ahí, de un filtro del informe con un único valor. Ej.: version · VERSION = Final Plan.
 - Fuera de la condición, la celda no se marca (en Excel no se pone en cian) ni se graba; al validar se rechaza con «solo se planifica en …». En la web se avisa antes de grabar.
